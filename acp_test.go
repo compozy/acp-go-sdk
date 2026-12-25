@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1500,5 +1501,36 @@ func TestExtensionMethods_AgentToClientRequest(t *testing.T) {
 	}
 	if resp.Msg != "hi" {
 		t.Fatalf("unexpected response: %#v", resp)
+	}
+}
+
+// Frame parsing must preserve the next message and the final unterminated
+// message without retaining storage proportional to a previous line.
+func TestConnection_ReadMessage(t *testing.T) {
+	for _, n := range []int{messageBufferSize - 1, messageBufferSize, 2*messageBufferSize + 9, maxMessageBytes - 1} {
+		payload := strings.Repeat("a", n)
+		r := bufio.NewReaderSize(strings.NewReader(payload+"\nnext\r\nlast"), messageBufferSize)
+		line, err := readMessage(r)
+		if err != nil || string(line) != payload {
+			t.Fatalf("first frame of %d bytes: got %d bytes, err %v", n, len(line), err)
+		}
+		line, err = readMessage(r)
+		if err != nil || string(line) != "next" || cap(line) > messageBufferSize {
+			t.Fatalf("next frame: got %d bytes with capacity %d, err %v", len(line), cap(line), err)
+		}
+		line, err = readMessage(r)
+		if err != io.EOF || string(line) != "last" {
+			t.Fatalf("final frame: got %q, err %v", line, err)
+		}
+	}
+}
+
+func TestConnection_RejectsOversizedFrame(t *testing.T) {
+	for _, suffix := range []string{"", "\nnext\n"} {
+		r := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", maxMessageBytes)+suffix), messageBufferSize)
+		line, err := readMessage(r)
+		if line != nil || err == nil || err == io.EOF {
+			t.Fatalf("oversized frame: got %d bytes, err %v", len(line), err)
+		}
 	}
 }
