@@ -1506,7 +1506,7 @@ func TestExtensionMethods_AgentToClientRequest(t *testing.T) {
 }
 
 // Frame parsing must preserve the next message and the final unterminated
-// message without retaining storage proportional to a previous line.
+// message. Short frames borrow the fixed reader buffer after a large frame.
 func TestConnection_ReadMessage(t *testing.T) {
 	for _, n := range []int{messageBufferSize - 1, messageBufferSize, 2*messageBufferSize + 9, maxMessageBytes - 1} {
 		payload := strings.Repeat("a", n)
@@ -1538,17 +1538,69 @@ func TestConnection_RejectsOversizedFrame(t *testing.T) {
 
 func TestConnection_TerminalFrameAtLimit(t *testing.T) {
 	payload := strings.Repeat("z", maxMessageBytes)
+	// The old scanner also accepted the full limit if EOF arrived with the last bytes.
 	source := iotest.DataErrReader(strings.NewReader(payload))
 	r := bufio.NewReaderSize(messageSource{source}, messageBufferSize)
 	line, err := readMessage(r)
 	if err != io.EOF || string(line) != payload {
 		t.Fatalf("terminal frame: got %d bytes, err %v", len(line), err)
 	}
+}
 
-	transport := iotest.ErrReader(bufio.ErrBufferFull)
-	r = bufio.NewReaderSize(messageSource{transport}, messageBufferSize)
-	line, err = readMessage(r)
-	if len(line) != 0 || !errors.Is(err, bufio.ErrBufferFull) {
-		t.Fatalf("transport failure: got %d bytes, err %v", len(line), err)
+type invalidMessageReader int
+
+func (r invalidMessageReader) Read(p []byte) (int, error) {
+	return int(r), nil
+}
+
+func TestConnection_ReceiveShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input io.Reader
+		want  error
+	}{
+		{"transport buffer full", iotest.ErrReader(bufio.ErrBufferFull), bufio.ErrBufferFull},
+		{"negative count", invalidMessageReader(-1), bufio.ErrBadReadCount},
+		{"impossible count", invalidMessageReader(messageBufferSize + 1), bufio.ErrBadReadCount},
+		{"oversized frame", strings.NewReader(strings.Repeat("x", maxMessageBytes) + "\n"), bufio.ErrTooLong},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewConnection(func(context.Context, string, json.RawMessage) (any, *RequestError) {
+				t.Error("unexpected message")
+				return nil, nil
+			}, io.Discard, tc.input)
+			select {
+			case <-c.Done():
+				if !errors.Is(c.Cause(), tc.want) {
+					t.Fatalf("cause: got %v, want %v", c.Cause(), tc.want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("connection did not close")
+			}
+		})
+	}
+}
+
+func TestConnection_DispatchFinalNotification(t *testing.T) {
+	received := make(chan string, 1)
+	c := NewConnection(func(_ context.Context, method string, _ json.RawMessage) (any, *RequestError) {
+		received <- method
+		return nil, nil
+	}, io.Discard, strings.NewReader(`{"jsonrpc":"2.0","method":"test/final","params":{}}`))
+	select {
+	case <-c.Done():
+		if err := c.Cause(); err == nil || err.Error() != "peer connection closed" {
+			t.Fatalf("unexpected disconnect cause: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection did not close")
+	}
+	select {
+	case method := <-received:
+		if method != "test/final" {
+			t.Fatalf("unexpected method: %q", method)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing final notification")
 	}
 }

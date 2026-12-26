@@ -353,6 +353,9 @@ type messageSource struct{ io.Reader }
 
 func (s messageSource) Read(p []byte) (int, error) {
 	n, err := s.Reader.Read(p)
+	if n < 0 || n > len(p) {
+		return 0, bufio.ErrBadReadCount
+	}
 	if err == bufio.ErrBufferFull {
 		return n, fmt.Errorf("read ACP message: %w", err)
 	}
