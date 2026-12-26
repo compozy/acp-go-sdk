@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -1529,8 +1530,25 @@ func TestConnection_RejectsOversizedFrame(t *testing.T) {
 	for _, suffix := range []string{"", "\nnext\n"} {
 		r := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", maxMessageBytes)+suffix), messageBufferSize)
 		line, err := readMessage(r)
-		if line != nil || err == nil || err == io.EOF {
+		if line != nil || !errors.Is(err, bufio.ErrTooLong) {
 			t.Fatalf("oversized frame: got %d bytes, err %v", len(line), err)
 		}
+	}
+}
+
+func TestConnection_TerminalFrameAtLimit(t *testing.T) {
+	payload := strings.Repeat("z", maxMessageBytes)
+	source := iotest.DataErrReader(strings.NewReader(payload))
+	r := bufio.NewReaderSize(messageSource{source}, messageBufferSize)
+	line, err := readMessage(r)
+	if err != io.EOF || string(line) != payload {
+		t.Fatalf("terminal frame: got %d bytes, err %v", len(line), err)
+	}
+
+	transport := iotest.ErrReader(bufio.ErrBufferFull)
+	r = bufio.NewReaderSize(messageSource{transport}, messageBufferSize)
+	line, err = readMessage(r)
+	if len(line) != 0 || !errors.Is(err, bufio.ErrBufferFull) {
+		t.Fatalf("transport failure: got %d bytes, err %v", len(line), err)
 	}
 }

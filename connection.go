@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -346,6 +347,18 @@ const (
 	maxMessageBytes   = 10 << 20
 )
 
+// messageSource distinguishes a terminal transport error from ReadSlice's
+// internal fragment signal, even if the transport also uses bufio.
+type messageSource struct{ io.Reader }
+
+func (s messageSource) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err == bufio.ErrBufferFull {
+		return n, fmt.Errorf("read ACP message: %w", err)
+	}
+	return n, err
+}
+
 // readMessage borrows the reader buffer for short lines. The caller must
 // consume the result before the next read. Only a fragmented line needs
 // extra storage, which the connection can release as soon as it parses it.
@@ -355,8 +368,8 @@ func readMessage(reader *bufio.Reader) ([]byte, error) {
 		part, err := reader.ReadSlice('\n')
 		size := len(joined) + len(part)
 		// Like ScanLines, include the delimiter in the maximum token size.
-		if size > maxMessageBytes || (size == maxMessageBytes && err != nil) {
-			return nil, errors.New("bufio.Scanner: token too long")
+		if size > maxMessageBytes || (size == maxMessageBytes && err == bufio.ErrBufferFull) {
+			return nil, bufio.ErrTooLong
 		}
 		if err == bufio.ErrBufferFull {
 			joined = append(joined, part...)
@@ -370,7 +383,7 @@ func readMessage(reader *bufio.Reader) ([]byte, error) {
 }
 
 func (c *Connection) receive() {
-	reader := bufio.NewReaderSize(c.r, messageBufferSize)
+	reader := bufio.NewReaderSize(messageSource{c.r}, messageBufferSize)
 	var readErr error
 	for readErr == nil {
 		var line []byte
