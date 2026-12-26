@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -341,18 +342,55 @@ func formatCanonicalJSONRPCNumericID(negative bool, digits string, exp10 int) (s
 	return result, nil
 }
 
+const (
+	messageBufferSize = 64 << 10
+	maxMessageBytes   = 10 << 20
+)
+
+// messageSource distinguishes a terminal transport error from ReadSlice's
+// internal fragment signal, even if the transport also uses bufio.
+type messageSource struct{ io.Reader }
+
+func (s messageSource) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n < 0 || n > len(p) {
+		return 0, bufio.ErrBadReadCount
+	}
+	if err == bufio.ErrBufferFull {
+		return n, fmt.Errorf("read ACP message: %w", err)
+	}
+	return n, err
+}
+
+// readMessage borrows the reader buffer for short lines. The caller must
+// consume the result before the next read. Only a fragmented line needs
+// extra storage, which the connection can release as soon as it parses it.
+func readMessage(reader *bufio.Reader) ([]byte, error) {
+	var joined []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		size := len(joined) + len(part)
+		// Like ScanLines, include the delimiter in the maximum token size.
+		if size > maxMessageBytes || (size == maxMessageBytes && err == bufio.ErrBufferFull) {
+			return nil, bufio.ErrTooLong
+		}
+		if err == bufio.ErrBufferFull {
+			joined = append(joined, part...)
+			continue
+		}
+		if len(joined) != 0 {
+			part = append(joined, part...)
+		}
+		return bytes.TrimSuffix(bytes.TrimSuffix(part, []byte("\n")), []byte("\r")), err
+	}
+}
+
 func (c *Connection) receive() {
-	const (
-		initialBufSize = 1024 * 1024
-		maxBufSize     = 10 * 1024 * 1024
-	)
-
-	scanner := bufio.NewScanner(c.r)
-	buf := make([]byte, 0, initialBufSize)
-	scanner.Buffer(buf, maxBufSize)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
+	reader := bufio.NewReaderSize(messageSource{c.r}, messageBufferSize)
+	var readErr error
+	for readErr == nil {
+		var line []byte
+		line, readErr = readMessage(reader)
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
@@ -430,8 +468,8 @@ func (c *Connection) receive() {
 	}
 
 	cause := errors.New("peer connection closed")
-	if err := scanner.Err(); err != nil {
-		cause = err
+	if readErr != nil && readErr != io.EOF {
+		cause = readErr
 	}
 	c.shutdownReceive(cause)
 }
