@@ -179,8 +179,11 @@ type Connection struct {
 	// It is bounded to keep memory usage predictable.
 	notificationQueue        chan queuedNotification
 	notificationBackpressure bool
-	notificationHighWater    int // guarded by notifyMu
-	notificationWaiting      atomic.Bool
+	notificationHighWater    int  // guarded by notifyMu
+	notificationWaiting      bool // guarded by notifyMu
+	// Only synchronous requests from the current handler need an immediate
+	// overflow decision. Async requests still participate in the barrier.
+	syncPeerWaits int
 
 	// rejections holds the replies to requests that the connection does not
 	// hold, for writeRejections, so that receive never writes to the peer.
@@ -771,7 +774,7 @@ func (c *Connection) shutdownReceive(cause error) {
 // It terminates when notificationQueue is closed (e.g. on disconnect in receive()).
 func (c *Connection) processNotifications() {
 	for queued := range c.notificationQueue {
-		if c.notificationWaiting.Load() {
+		if c.notificationBackpressure {
 			c.wakeNotificationReader()
 		}
 		handlerCtx := context.WithValue(c.inboundCtx, handlingNotificationKey{}, handlingNotification{conn: c, seq: queued.seq, arrival: queued.arrival})
@@ -785,6 +788,7 @@ func (c *Connection) processNotifications() {
 			panic("notification sequence completed out of order")
 		}
 		c.completedNotificationSeq = queued.seq
+		c.syncPeerWaits = 0
 		if c.completedNotificationSeq > c.lastEnqueuedNotificationSeq {
 			c.notifyMu.Unlock()
 			panic("completed notification sequence exceeded enqueued notification sequence")
@@ -1019,6 +1023,7 @@ type sentRequest struct {
 	c     *Connection
 	idKey string
 	pr    *pendingResponse
+	async bool
 }
 
 // sendRequest writes a request to the peer, the first step of SendRequest.
@@ -1046,7 +1051,7 @@ func (c *Connection) sendRequest(method string, params any, arrived func(arrival
 // SendRequest describes, and returns its result or error.
 func (r *sentRequest) wait(ctx context.Context) (json.RawMessage, error) {
 	c, pr, idKey := r.c, r.pr, r.idKey
-	donePeerWait := c.startPeerWait(ctx)
+	donePeerWait := c.startPeerWait(ctx, !r.async)
 	resp, err := c.waitForResponse(ctx, pr, idKey)
 	donePeerWait()
 	if err != nil {
@@ -1290,7 +1295,7 @@ func (c *Connection) waitInboundBarrier(ctx context.Context, watermark uint64) e
 // startPeerWait records that a request made with ctx waits for the peer's
 // response, if ctx belongs to the running notification handler. The returned
 // func ends the record.
-func (c *Connection) startPeerWait(ctx context.Context) func() {
+func (c *Connection) startPeerWait(ctx context.Context, synchronous bool) func() {
 	seq, ok := c.notificationSeq(ctx)
 	if !ok {
 		return func() {}
@@ -1302,10 +1307,16 @@ func (c *Connection) startPeerWait(ctx context.Context) func() {
 		return func() {}
 	}
 	c.peerWaits[seq]++
+	if synchronous {
+		c.syncPeerWaits++
+	}
 	c.notifyCond.Broadcast()
 	return func() {
 		c.notifyMu.Lock()
 		defer c.notifyMu.Unlock()
+		if synchronous && c.completedNotificationSeq < seq {
+			c.syncPeerWaits--
+		}
 		if c.peerWaits[seq] <= 0 {
 			panic("peer wait count went below zero")
 		}
@@ -1377,6 +1388,9 @@ func (c *Connection) cleanupPending(idKey string) {
 // SendRequestNoResult sends a JSON-RPC request that returns no result payload.
 // It waits for notification handlers as SendRequest does.
 func (c *Connection) SendRequestNoResult(ctx context.Context, method string, params any) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return toReqErr(cause)
+	}
 	sent, err := c.sendRequest(method, params, nil)
 	if err != nil {
 		return err

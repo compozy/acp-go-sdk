@@ -22,6 +22,7 @@ func SendRequestAsync[T any](c *Connection, ctx context.Context, method string, 
 	if err != nil {
 		return nil, err
 	}
+	sent.async = true
 	result := make(chan RequestResult[T], 1)
 	go func() {
 		defer close(result)

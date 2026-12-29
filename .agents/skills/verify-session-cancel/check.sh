@@ -324,7 +324,7 @@ esac
 # InboundStopsAtPeerWait: a request from the peer starts while the running
 # notification handler waits on the peer. Each request path counts the wait.
 # All write with sendRequest and wait in sentRequest.wait, which counts.
-peer_wait_count() { in_order "$1" "donePeerWait := c.startPeerWait(ctx)" "c.waitForResponse(ctx, pr, idKey)" "donePeerWait()"; }
+peer_wait_count() { in_order "$1" "donePeerWait := c.startPeerWait(ctx, !r.async)" "c.waitForResponse(ctx, pr, idKey)" "donePeerWait()"; }
 for b in "$B_send" "$B_sendnr" "$B_async"; do
 	in_order "$b" "sent, err := c.sendRequest(method, params, nil)" "sent.wait(ctx)" ||
 		drift "a request helper no longer waits in sentRequest.wait (StartPeerNote, RunCancel)"

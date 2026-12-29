@@ -1,6 +1,10 @@
 # Migrating to v0.21.0
 
-v0.21.0 makes inbound decoding stricter: the SDK rejects a message that the ACP schema forbids and that the Rust SDK rejects too, apart from the few differences in bold below. The ACP schema moves from 1.32.0 to 1.34.1, which only adds types, fields and constants (see [Schema 1.34.1](#schema-1341)), and `acp.Agent` and `acp.Client` do not change. The integer fields take the Go type of their schema format, such as `uint32` for `ReadTextFileRequest.Line`. The compiler reports a use that mixes a changed field with a value of its old type. It does not report arithmetic among changed fields, which can now wrap: `u.Size - u.Used` of a `UsageUpdate` with `Size` 1 and `Used` 3 gives 18446744073709551614, where v0.20.0 gave -2. Nor does it report a conversion to a named type that changed: `acp.ProtocolVersion(n)` or `acp.ErrorCodeOther(n)` with an `int` `n` still compiles and now wraps past the new range: with `n := 70000`, `acp.ProtocolVersion(n)` is 4464 (the constant `acp.ProtocolVersion(70000)` does not compile), and `acp.ErrorCodeOther(n)` wraps only past `int32`. See [Integer types and ranges](#integer-types-and-ranges) for how to find them.
+v0.21.0 tightens inbound decoding and upgrades the ACP schema from 1.32.0 to [1.39.1](#schema-1391). The sections below highlight differences from the Rust SDK in bold.
+
+**Rename your optional handlers before you deploy.** The base interfaces `acp.Agent` and `acp.Client` stay the same. A build can succeed even when the connection can no longer call your handlers. See [Four stable methods](#four-stable-methods).
+
+Integer fields now use their schema types. The compiler catches some mismatches, but arithmetic and explicit conversions can still wrap. For example, `u.Size - u.Used` now gives 18446744073709551614 when `Size` is 1 and `Used` is 3. v0.20.0 gave -2. With `n := 70000`, `acp.ProtocolVersion(n)` gives 4464, although the constant `acp.ProtocolVersion(70000)` fails to compile. `acp.ErrorCodeOther(n)` wraps outside the `int32` range. See [Integer types and ranges](#integer-types-and-ranges).
 
 ```bash
 go get github.com/coder/acp-go-sdk@v0.21.0
@@ -19,7 +23,9 @@ go build ./...
 | Log attributes hold strings and numbers: `err` is the error's text, and peer text is cut to 1 KiB | [Log attributes](#log-attributes) |
 | A `null` in a `tool_call_update` field, or in `_meta` of a `session_info_update`, reads as unset, and `PatchNull` there is left out | [Null in a tool call update](#null-in-a-tool-call-update) |
 | An object that holds one of its properties twice fails to decode | [Duplicate members](#duplicate-members) |
-| A `cursor_update` session update (unstable) decodes into `SessionUpdate.CursorUpdate`, where v0.20.0 failed to decode it | [Schema 1.34.1](#schema-1341) |
+| Four optional handlers and their request, response and notification types change names | [Four stable methods](#four-stable-methods) |
+| Token counts move from prompt results and idle states to session updates | [Token usage](#token-usage) |
+| `SessionUpdate` gains `CursorUpdate` and `TokenUsage` | [Schema 1.39.1](#schema-1391) |
 | `AgentSideConnection` answers a request before a successful `initialize` with `-32600` and drops a notification | [Requests before initialize](#requests-before-initialize) |
 
 ## Required members
@@ -156,7 +162,7 @@ Every property that now rejects a `null` item or value:
 | `StringPropertySchema` | `enum` | no message carries it; it fails when you decode it yourself |
 | `SubagentUpdate` | `additionalDirectories` | no message carries it; it fails when you decode it yourself |
 | `UnstableForkSessionRequest` | `additionalDirectories` | `session/fork` request to the agent: -32602, no handler call |
-| `UnstableSessionOptionsRequest` | `additionalDirectories` | `session/options` request to the agent: -32602, no handler call |
+| `SessionOptionsRequest` | `additionalDirectories` | `session/options` request to the agent: -32602, no handler call |
 | `UnstableSetProviderRequest` | `headers` | `providers/set` request to the agent: -32602, no handler call |
 
 ## Missing and null required members
@@ -215,14 +221,14 @@ Every member that the rules above let through when it was missing or `null`, and
 | `SetSessionConfigOptionBoolean` (`type: boolean`) | `value`: missing or `null` | `session/set_config_option` request to the agent |
 | `SetSessionConfigOptionResponse` | `configOptions`: missing | `session/set_config_option` response to the client |
 | `TerminalOutputResponse` | `output`: missing or `null`; `truncated`: missing or `null` | `terminal/output` response to the agent |
-| `UnstableAuthStatusResponse` | `state`: missing or `null` | `auth/status` response to the client |
+| `AuthStatusResponse` | `state`: missing or `null` | `auth/status` response to the client |
 | `UnstableForkSessionResponse` | `sessionId`: missing or `null` | `session/fork` response to the client |
 | `UnstableListProvidersResponse` | `providers`: missing or `null` | `providers/list` response to the client |
 | `UnstableMcpError` | `code`: missing or `null`; `message`: missing or `null` | `mcp/message` response to the agent, in `error` of `error` |
 | `UnstableProviderCurrentConfig` | `apiType`: missing or `null`; `baseUrl`: missing or `null` | `providers/list` response to the client, in `providers[].current` |
 | `UnstableProviderInfo` | `providerId`: missing or `null`; `required`: missing or `null`; `supported`: missing | `providers/list` response to the client, in `providers[]` |
 | `UnstableSessionStatusResponse` | `status`: missing or `null` | `session/status` response to the client |
-| `UnstableSetSessionTitleResponse` | `title`: missing or `null` | `session/set_title` response to the client |
+| `SetSessionTitleResponse` | `title`: missing or `null` | `session/set_title` response to the client |
 
 The rows come from the generated decoders of this release and of the checks above: each `requireMember` call on a path from a message that a connection reads, without the members that `Validate` or the choice of a union variant already rejected, and without lenient properties.
 
@@ -233,7 +239,7 @@ Each integer now has the Go type of the Rust type that its schema `format` names
 - A value out of the range of its format fails to decode wherever it arrives. A request gets `-32602` and a notification is dropped, with an error such as `json: cannot unmarshal number -1 into Go struct field ReadTextFileRequest.line of type uint32`. A response fails too: the call that sent the request returns the decode error. v0.20.0 checked no response.
 - A `uint64`, such as `used` of a `usage_update` or a token count of `Usage`, takes every value up to 2^64-1, as in the Rust SDK. v0.20.0 failed a value above `math.MaxInt64`.
 - `-0` in an unsigned integer, and a number with a fraction or an exponent, such as `1.0` or `1e2`, fail to decode, as in the Rust SDK. **A `-0` in a signed integer reads as 0. The Rust SDK rejects it in `ErrorCode`, `Error.code`, `McpError.code`, `RequestId` and `IntegerPropertySchema.minimum` and `.maximum`, reads it as the number `-0.0` in `ElicitationContentValue`, where the SDK reads the integer 0, and leaves the lenient `ResourceLink.size` and `IntegerPropertySchema.default` unset, where the SDK reads 0.**
-- A property with `x-deserialize-default-on-error`, such as `line` of a tool call location or an `exitCode`, reads a value out of range as unset and keeps the object around it, as the Rust SDK does. So does a lenient property that holds an object with an integer out of range: `"usage": {"totalTokens": -1, ...}` of a `session/prompt` result reads as no usage.
+- A property with `x-deserialize-default-on-error`, such as `line` of a tool call location or an `exitCode`, reads a value out of range as unset and keeps the object around it, as the Rust SDK does. For example, `"cumulativeUsage": {"totalTokens": -1}` leaves the patch unset in a new `SessionUsageUpdate`.
 - A generated field cannot hold a value out of range, so the SDK sends none from one. `RequestError.Code` stays an `int`: a handler that returns a code above `math.MaxInt32` sends it as it is. The Rust SDK fails to read it, and so does this SDK where `int` has 32 bits, such as on 386; on a 64-bit platform this SDK reads it. Keep an error code within `int32`.
 - `minLength` and `minItems`, such as a `notice` with `"title": ""` or a prompt suggestion with `"prompt": []`, and the string format `uri` are not checked. The Rust SDK does not check them either.
 
@@ -251,7 +257,8 @@ A TypeScript peer reads a JSON number as a JavaScript number, which holds every 
 | `CreateTerminalRequest.OutputByteLimit` | `*int64` | `*uint64` |
 | `MultiSelectPropertySchema.MinItems`, `MultiSelectPropertySchema.MaxItems` | `*int64` | `*uint64` |
 | `ElicitationPropertySchemaArray.MinItems`, `ElicitationPropertySchemaArray.MaxItems` | `*int64` | `*uint64` |
-| `Usage.InputTokens`, `Usage.OutputTokens`, `Usage.TotalTokens` | `int64` | `uint64` |
+| `Usage.TotalTokens` | `int64` | `uint64` |
+| `Usage.InputTokens`, `Usage.OutputTokens` | `int64` | `*uint64` |
 | `Usage.ThoughtTokens`, `Usage.CachedReadTokens`, `Usage.CachedWriteTokens` | `*int64` | `*uint64` |
 | `UsageUpdate.Used`, `UsageUpdate.Size`, `SessionUsageUpdate.Used`, `SessionUsageUpdate.Size` | `int64` | `uint64` |
 | `ProtocolVersion` | `int` | `uint16` |
@@ -300,12 +307,9 @@ Every property whose integer now fails to decode out of range, or reads as unset
 | `TerminalExitStatus` | `exitCode` | between 0 and 4294967295 | `terminal/output` response to the agent, in `exitStatus`: `exitStatus.exitCode` reads as unset |
 | `ToolCallLocation` | `line` | between 0 and 4294967295 | `session/request_permission` request to the client, in `toolCall.locations[]`: `toolCall.locations[].line` reads as unset; `session/update` notification to the client, in `update.locations[]`: `update.locations[].line` reads as unset |
 | `UnstableMcpError` | `code` | between -2147483648 and 2147483647 | `mcp/message` response to the agent, in `error`: `UnstableMessageMcp` returns the decode error |
-| `Usage` | `cachedReadTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage.cachedReadTokens` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage.cachedReadTokens` reads as unset |
-| `Usage` | `cachedWriteTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage.cachedWriteTokens` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage.cachedWriteTokens` reads as unset |
-| `Usage` | `inputTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage` reads as unset |
-| `Usage` | `outputTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage` reads as unset |
-| `Usage` | `thoughtTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage.thoughtTokens` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage.thoughtTokens` reads as unset |
-| `Usage` | `totalTokens` | between 0 and 18446744073709551615 | `session/prompt` response to the client, in `usage`: `usage` reads as unset; `session/update` notification to the client, in `update.state.usage`: `update.state.usage` reads as unset |
+| `Usage`, `CumulativeUsage` | `cachedReadTokens`, `cachedWriteTokens`, `inputTokens`, `outputTokens`, `thoughtTokens` | between 0 and 18446744073709551615 | The decoder treats each invalid count as unset. |
+| `Usage` | `totalTokens` | between 0 and 18446744073709551615 | The client drops a `token_usage` update. In `cumulativeUsage.models`, the decoder discards the model list. |
+| `CumulativeUsage` | `totalTokens` | between 0 and 18446744073709551615 | The decoder treats `cumulativeUsage` as unset and keeps the rest of the `usage_update`. |
 | `UsageUpdate` | `size` | between 0 and 18446744073709551615 | no message carries it; `json.Unmarshal` of a value that holds it fails |
 | `UsageUpdate` | `used` | between 0 and 18446744073709551615 | no message carries it; `json.Unmarshal` of a value that holds it fails |
 | `WaitForTerminalExitResponse` | `exitCode` | between 0 and 4294967295 | `terminal/wait_for_exit` response to the agent: `exitCode` reads as unset |
@@ -361,14 +365,69 @@ To find the cause in a peer's output, take the struct and the path from the erro
 - The JSON-RPC envelope that the connection reads first, the `jsonrpc`, `id`, `method`, `params`, `result` and `error` of each line, still keeps the last of a repeated key.
 - A key in another case, such as `"sessionId"` and then `"SessionId"`, is no repeat. `encoding/json` reads both into the field, so the last wins, and the Rust SDK skips the second as unknown, so the first wins.
 
-## Schema 1.34.1
+## Schema 1.39.1
 
-v0.21.0 is generated from ACP schema 1.34.1, up from 1.32.0, and `acp.SchemaVersion` is `"1.34.1"`. `meta.json` and `meta.unstable.json` list the same methods as in 1.32.0, so no method is added or made stable, and every interface keeps its name. Against the code before the bump, `apidiff` reports one more incompatible change, the value of `SchemaVersion`. Every other change adds a type, a field or a constant.
+`acp.SchemaVersion` is now `"1.39.1"`. The ACP protocol version stays at 1.
 
-- **Session cursors (unstable, schema 1.33.0).** An agent announces cursors, points in a session's history that it can act on, and a client can fork a session at one. The new types are `CursorAnchor`, a union of `CursorAnchorUserMessage`, `CursorAnchorAgentMessage`, `CursorAnchorAgentThought`, `CursorAnchorSessionMessage`, `CursorAnchorToolCall`, `CursorAnchorCompaction` and the catch-all `CursorAnchorOther`, plus `CursorAnchorPosition` (`CursorAnchorPositionBefore`, `CursorAnchorPositionAfter`), `CursorCapabilities`, `CursorCompactionAnchor`, `CursorForkCapabilities`, `CursorId`, `CursorMessageAnchor`, `CursorToolCallAnchor`, `CursorUpdate`, `SessionCursorUpdate` and `SessionCursorsCapabilities`. Three existing types gain a field: `SessionUpdate.CursorUpdate`, the `cursor_update` variant; `ClientSessionCapabilities.Cursors`, which a client sets to `&acp.SessionCursorsCapabilities{}` to receive `cursor_update`; and `UnstableForkSessionRequest.CursorId`, the cursor to fork at, where nil forks the whole session. `capabilities` and `_meta` of a cursor update read `null` as a clear, and `anchor` reads it as unset and leaves out `PatchNull`, because its schema says that `null` leaves the stored anchor unchanged, as the Rust SDK reads it.
-- **What reaches your handlers.** v0.20.0 did not decode a `cursor_update` session update: the connection dropped it and logged it at Error. v0.21.0 passes it to your `SessionUpdate` method with `CursorUpdate` set, so a switch over the variants of `SessionUpdate` meets a new case. The schema lets an agent send it only to a client that advertised `session.cursors`. An `UnstableForkSession` method now sees `CursorId`. The schema says to reject with `-32602` an ID that the agent did not announce on the source session, or whose cursor does not advertise `capabilities.fork`, and not to fork the whole session.
-- **Stable since schema 1.34.0.** Plan updates (`plan_update`, `plan_removed`, `PlanCapabilities`), subagent sessions (`subagent_update`, `SubagentCapabilities`, `SessionReference`), the `session_message` and `session_message_chunk` updates, `StateUpdate` with its variants, and `SessionCancelCapabilities` moved from the unstable schema to the stable one, all but the `usage` member of an idle state, which the stable schema does not define. The SDK already generated them from the unstable schema, so their Go names and their decoding stay the same, and none of their type doc comments carries the `**UNSTABLE**` marker any more. The `Usage` field of each idle variant, such as `IdleStateUpdateEndTurn.Usage` and `StateUpdateIdleEndTurn.Usage`, keeps it.
-- **Deserialize hints.** Schema 1.34.0 removed the spec text on malformed values and kept the `x-deserialize-*` hints. The stable schema gained 34 of them, 32 `x-deserialize-default-on-error` and 2 `x-deserialize-skip-invalid-items`, all on properties that the unstable schema, which the SDK reads, already marked, so no decoder changes. Schema 1.34.1 only renames one doc link, from "Cancellation" to "Request Cancellation".
+### Four stable methods
+
+The JSON-RPC method names and Go method constants stay the same. Rename each handler and its optional interface together.
+
+| Wire method | v0.20.0 interface and method | v0.21.0 interface and method |
+| --- | --- | --- |
+| `auth/status` | `AgentUnstableAuthStatus.UnstableAuthStatus` | `AgentAuthStatus.AuthStatus` |
+| `session/options` | `AgentUnstableSessionOptions.UnstableSessionOptions` | `AgentSessionOptions.SessionOptions` |
+| `session/set_title` | `AgentUnstableSetSessionTitle.UnstableSetSessionTitle` | `AgentSetSessionTitle.SetSessionTitle` |
+| `auth/status_update` | `ClientUnstableAuthStatusUpdate.UnstableAuthStatusUpdate` | `ClientAuthStatusUpdate.AuthStatusUpdate` |
+
+Remove the `Unstable` prefix from the following types and constants in your signatures, literals, mocks and type switches.
+
+| v0.20.0 | v0.21.0 |
+| --- | --- |
+| `UnstableAuthStatusRequest`, `UnstableAuthStatusResponse` | `AuthStatusRequest`, `AuthStatusResponse` |
+| `UnstableSessionOptionsRequest`, `UnstableSessionOptionsResponse` | `SessionOptionsRequest`, `SessionOptionsResponse` |
+| `UnstableSetSessionTitleRequest`, `UnstableSetSessionTitleResponse` | `SetSessionTitleRequest`, `SetSessionTitleResponse` |
+| `UnstableAuthStatusUpdateNotification` | `AuthStatusUpdateNotification` |
+| `UnstableAuthAccount`, `UnstableAuthState` | `AuthAccount`, `AuthState` |
+| `UnstableAuthStateAuthenticated`, `UnstableAuthStateUnauthenticated` | `AuthStateAuthenticated`, `AuthStateUnauthenticated` |
+| `UnstableAuthStateNotRequired`, `UnstableAuthStateUnknown` | `AuthStateNotRequired`, `AuthStateUnknown` |
+
+Update outgoing calls to `ClientSideConnection.AuthStatus`, `ClientSideConnection.SessionOptions`, `ClientSideConnection.SetSessionTitle` and `AgentSideConnection.AuthStatusUpdate`. Proxy handlers use the same method names in `UnstableProxyFromClient` and `UnstableProxyFromSuccessor`.
+
+**Changing only the parameter and result types can leave a handler unreachable.** The connection checks the optional interface at runtime. After initialization, a valid request without its handler returns `-32601` (method not found). The client ignores an unhandled `auth/status_update` and logs it at Debug. The sender receives no reply.
+
+Add a compile-time assertion for each method you support. Replace `myAgent` and `myClient` with the concrete types you pass to the connection constructors, including any wrappers.
+
+```go
+var (
+	_ acp.AgentAuthStatus        = (*myAgent)(nil)
+	_ acp.AgentSessionOptions    = (*myAgent)(nil)
+	_ acp.AgentSetSessionTitle   = (*myAgent)(nil)
+	_ acp.ClientAuthStatusUpdate = (*myClient)(nil)
+)
+```
+
+Check the agent's advertised capabilities before you send these requests.
+
+- `AgentAuthCapabilities.Status` enables `auth/status`. An agent that advertises it can send `auth/status_update` after initialization. Each update replaces the connection's entire authentication snapshot.
+- `SessionCapabilities.Options` enables `session/options` and initial `ConfigOptions` on `NewSessionRequest`, `LoadSessionRequest` and `ResumeSessionRequest`. The schema now treats `InitialSessionConfigOption` as stable.
+- `SessionCapabilities.Title` enables `session/set_title`. The agent must store the title before it returns success.
+
+### Token usage
+
+The draft schema removes `PromptResponse.Usage` and the `Usage` field from every `IdleStateUpdate*` and `StateUpdateIdle*` variant. Older peers can still send those members, but the SDK no longer exposes them. Handle these draft `session/update` variants instead.
+
+- **Per model call.** Set `ClientSessionCapabilities.TokenUsage` to `&acp.TokenUsageCapabilities{}` to receive `token_usage`. Read `SessionUpdate.TokenUsage.Usage` and the optional `Model` label. Agents must wait for the client to advertise `session.tokenUsage`.
+- **Session total.** Read `SessionUsageUpdate.CumulativeUsage` on `usage_update`. Both `SessionUsageUpdate` and `UsageUpdate` use `Patch[CumulativeUsage]`. Omission preserves the previous total, `null` clears it and a value replaces the entire snapshot. The total includes subagents. Do not add per-call counts, earlier snapshots or child totals to it.
+- **Missing counts.** `Usage.TotalTokens` is a required `uint64`. Check `InputTokens` and `OutputTokens` for `nil` before you dereference them. A missing count means the agent did not report it. Zero is a valid count.
+
+### Other schema changes
+
+- **Session cursors (draft).** Advertise `session.cursors` with `ClientSessionCapabilities.Cursors` set to `&acp.SessionCursorsCapabilities{}`. v0.20.0 dropped `cursor_update` notifications. Handle `SessionUpdate.CursorUpdate` in your variant switch. A null `capabilities` or `_meta` clears that field. A null `anchor` leaves the stored anchor unchanged. The encoder omits `PatchNull` for `anchor`.
+- **Forks (draft).** A nil `UnstableForkSessionRequest.CursorId` selects the entire session. Return `-32602` if the agent never announced the cursor on the source session or the cursor lacks `capabilities.fork`. Do not fork the entire session in either case.
+- **Quota (draft).** `AgentCapabilities.Quota` advertises `quota/status`. Implement `AgentUnstableQuotaStatus` for requests and `ClientUnstableQuotaStatusUpdate` for `quota/status_update` notifications. `UnstableErrorCode` distinguishes `QuotaExceeded` (`-32003`) and `Overloaded` (`-32004`). The stable `ErrorCode` decodes both as `Other`.
+- **MCP attribution (draft).** `UnstableMessageMcpRequest` gains optional `SessionId` and `ToolCallId` fields. Neither grants permission to run the request.
+- **Other stable features.** Schema 1.34.0 stabilized plan updates, subagent sessions, `session_message`, `session_message_chunk`, `StateUpdate` and `SessionCancelCapabilities`. Their Go names stay the same.
 
 ## Requests before initialize
 

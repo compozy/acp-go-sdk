@@ -629,6 +629,9 @@ func TestSendRequestAsync_Submission(t *testing.T) {
 		if _, err := SendRequest[any](c, ctx, "_method", nil); err == nil || c.nextID.Load() != 0 {
 			t.Fatalf("canceled blocking request returned %v, last ID %d", err, c.nextID.Load())
 		}
+		if err := c.SendRequestNoResult(ctx, "_method", nil); err == nil || c.nextID.Load() != 0 {
+			t.Fatalf("canceled no-result request returned %v, last ID %d", err, c.nextID.Load())
+		}
 		waitForPendingRequests(t, c, 0, time.Second)
 	})
 

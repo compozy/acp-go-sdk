@@ -1093,6 +1093,52 @@ func TestConnectionBudget_Backpressure(t *testing.T) {
 		g.open()
 		waitHeld(t, c, 0, 0)
 	})
+	t.Run("an async request leaves room for a burst", func(t *testing.T) {
+		p := newBudgetPeer(t)
+		g := newGate(t, "_async")
+		ready := make(chan struct{})
+		submitted := make(chan (<-chan RequestResult[int]), 1)
+		var c *Connection
+		handler := func(ctx context.Context, method string, params json.RawMessage) (any, *RequestError) {
+			<-ready
+			if g.entered.Load() == 0 {
+				result, err := SendRequestAsync[int](c, ctx, "_reply", nil)
+				if err != nil {
+					t.Errorf("async request: %v", err)
+				}
+				submitted <- result
+			}
+			return g.handler(ctx, method, params)
+		}
+		c = newBudgetConnection(t, p, handler, WithMaxQueuedNotifications(1), WithNotificationBackpressure())
+		close(ready)
+		line := notificationLine(t, "_async", 128)
+		p.write(line.number(1))
+		request := p.reply()
+		if request.Method != "_reply" || request.ID == nil {
+			t.Fatalf("async request = %#v", request)
+		}
+		waitUntil(t, "the async request waits for the peer", func() bool {
+			c.notifyMu.Lock()
+			defer c.notifyMu.Unlock()
+			return c.peerWaits[1] == 1
+		})
+		writes := p.writeAll(line, 2, 12)
+		waitHeld(t, c, 3*line.size(), 0)
+		g.open()
+		waitDone(t, writes)
+		waitUntil(t, "all notifications arrive", func() bool { return g.entered.Load() == 12 })
+		p.write(fmt.Appendf(nil, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":42}\n", *request.ID))
+		select {
+		case outcome := <-(<-submitted):
+			if outcome.Err != nil || outcome.Value != 42 || !isOpen(c.Done()) {
+				t.Fatalf("async result = %+v, disconnect = %v", outcome, c.Cause())
+			}
+		case <-time.After(time.Second):
+			t.Fatal("async request did not complete")
+		}
+		waitHeld(t, c, 0, 0)
+	})
 	t.Run("a handler waits on the peer", func(t *testing.T) {
 		p := newBudgetPeer(t)
 		started, send := make(chan struct{}), make(chan struct{})

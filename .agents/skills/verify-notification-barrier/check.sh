@@ -227,7 +227,9 @@ l_slot=$(line_of "$B_recv" "c.waitForNotificationSlot()")
 { [ -n "$l_slot" ] && [ -n "$l_number" ] && [ "$l_slot" -lt "$l_number" ] &&
 	has "$B_slot" "time.AfterFunc(notificationQueueDrainTimeout," &&
 	has "$B_slot" "expired = true" && has "$B_slot" "c.notifyCond.Broadcast()" &&
-	has "$B_slot" "for !expired && len(c.notificationQueue) == cap(c.notificationQueue) && c.peerWaits[c.completedNotificationSeq+1] == 0 {"; } ||
+	has "$B_async" "sent.async = true" && has "$B_peer" "c.syncPeerWaits++" &&
+	has "$B_peer" "c.syncPeerWaits--" && has "$B_proc" "c.syncPeerWaits = 0" &&
+	has "$B_slot" "for !expired && len(c.notificationQueue) == cap(c.notificationQueue) && c.syncPeerWaits == 0 {"; } ||
 	drift "the queue wait must end before RecvNotification and cannot depend on peer progress"
 { [ -n "$l_hold_req" ] && [ -n "$l_reject" ] && [ -n "$l_reject_close" ] && [ -n "$l_watermark" ] &&
 	[ "$l_hold_req" -lt "$l_reject" ] && [ "$l_reject" -lt "$l_reject_close" ] &&
@@ -420,7 +422,7 @@ has "$B_peer" "seq, ok := c.notificationSeq(ctx)" ||
 	drift "startPeerWait no longer finds the running handler with notificationSeq(ctx)"
 peer_call_fact() {
 	local start_l wfr_l done_l starts=FALSE ends=FALSE
-	start_l=$(line_of "$1" "donePeerWait := c.startPeerWait(ctx)")
+	start_l=$(line_of "$1" "donePeerWait := c.startPeerWait(ctx, !r.async)")
 	wfr_l=$(line_of "$1" "resp, err := c.waitForResponse(ctx, pr, idKey)")
 	done_l=$(line_of "$1" "donePeerWait()")
 	[ -n "$wfr_l" ] || drift "$2 no longer calls waitForResponse(ctx, pr, idKey)"
