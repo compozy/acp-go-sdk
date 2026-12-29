@@ -347,6 +347,8 @@ json: cannot unmarshal duplicate member into Go struct field SessionNotification
 json: cannot unmarshal duplicate member into Go struct field RequestPermissionRequest.toolCall.toolCallId of type acp.ToolCallId
 ```
 
+The nested example shows how the original `encoding/json` decoder adds the outer field path. With `goexperiment.jsonv2` (the Go 1.27 default), `encoding/json` preserves the error from `ToolCallUpdate.UnmarshalJSON`. The same duplicate then names `ToolCallUpdate.toolCallId`. Both decoders reject the request.
+
 A request that repeats one gets `-32602` invalid params, with that error in `data.error`, and your handler is not called. A notification that repeats one is dropped, and the connection logs it at Error (`failed to handle notification`). A response that repeats one makes your call, such as `ClientSideConnection.NewSession`, return a `-32603` error with that error in `data.error`, as for any result that does not decode.
 
 These still decode as in v0.20.0, and the last value wins, as in the Rust SDK:

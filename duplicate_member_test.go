@@ -68,9 +68,14 @@ func TestUnmarshalJSON_RejectsARepeatedProperty(t *testing.T) {
 			want: "json: cannot unmarshal duplicate member into Go struct field UnstableMcpError.code of type int32",
 		},
 		{
+			name: "tool call itself", into: new(ToolCallUpdate),
+			in:   `{"toolCallId":"t","toolCallId":"u"}`,
+			want: "json: cannot unmarshal duplicate member into Go struct field ToolCallUpdate.toolCallId of type acp.ToolCallId",
+		},
+		{
 			name: "nested struct", into: new(RequestPermissionRequest),
 			in:   `{"sessionId":"s","toolCall":{"toolCallId":"t","toolCallId":"u"},"options":[]}`,
-			want: "json: cannot unmarshal duplicate member into Go struct field RequestPermissionRequest.toolCall.toolCallId of type acp.ToolCallId",
+			want: "json: cannot unmarshal duplicate member into Go struct field " + nestedDuplicateField + " of type acp.ToolCallId",
 		},
 	}
 	for _, tt := range tests {
