@@ -26,6 +26,30 @@ func ref(defName string) *Definition {
 }
 
 func TestMergeStableAndUnstable(t *testing.T) {
+	t.Run("draft integer codes retain the stable catch-all", func(t *testing.T) {
+		meta := &Meta{AgentMethods: map[string]string{"ping": "ping"}}
+		method := &Definition{Type: "object", XSide: "agent", XMethod: "ping", Properties: map[string]*Definition{"code": ref("Code")}}
+		known := &Definition{Type: "integer", Format: "int32", Title: "Known", Const: -1}
+		draft := &Definition{Type: "integer", Format: "int32", Title: "Draft", Const: -2}
+		other := &Definition{Type: "integer", Format: "int32", Title: "Other"}
+		schema := func(alts ...*Definition) *Schema {
+			return &Schema{Defs: map[string]*Definition{"PingResponse": method, "Code": {AnyOf: alts}}}
+		}
+		stable, unstable := schema(known, other), schema(known, draft, other)
+		_, merged := mustMerge(t, meta, stable, meta, unstable)
+		if !sameShape(merged.Defs["Code"], stable.Defs["Code"]) || !sameShape(merged.Defs["UnstableCode"], unstable.Defs["Code"]) {
+			t.Fatal("expected a stable code and a distinct draft code")
+		}
+		narrow := *other
+		narrow.Minimum = "0"
+		if extendsOpenInteger(schema(known, &narrow).Defs["Code"], schema(known, draft, &narrow).Defs["Code"]) {
+			t.Fatal("the bounded alternative cannot accept all new codes")
+		}
+		if extendsOpenInteger(stable.Defs["Code"], schema(draft, known, other).Defs["Code"]) {
+			t.Fatal("a change in stable precedence needs a decoder comparison")
+		}
+	})
+
 	t.Run("unstable-only method adds unstable-prefixed root type", func(t *testing.T) {
 		stableMeta := &Meta{Version: 1}
 		stableSchema := &Schema{Defs: map[string]*Definition{}}

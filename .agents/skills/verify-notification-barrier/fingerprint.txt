@@ -1,11 +1,14 @@
-45fcde3482116e83f0f8f1000a67ad95f68ceccb91743d5e98746fdff2f7835b  func NewConnection(
-9e9c66de1c903c8cc732a98adc6d22a4dbc41c5899a015b0e1bf637ec48f997b  func (c *Connection) receive(
+9b2323cda6088d3a4ab27e28f988e313d04406b522f3d7702adbd9ca947e2270  func NewConnection(
+e1057528eba13d4fe89720035cc07c80977cdcd904fea075d453394d7c508719  func (c *Connection) receive(
+65310372a7584756e49dfcac3345820c55e600504663946a7410f175c0a0ff06  func (c *Connection) waitForNotificationSlot(
+49def4d7e7e2ea5289e81bb27c4a7976539b834c024a92e574b6fc161d591cf2  func (c *Connection) wakeNotificationReader(
+39db3fae1ce30ec57d286e44c89aaf3eec476d300250e2ccbe631737e5711e7c  func SendRequestAsync[T any](c *Connection,
 e8eafb7268877add13c77477e0dc3016167f6a1ddb64ff1c9974f2e3e6ccc0e9  func (c *Connection) cancelRequestParams(
 5ffc4aa6e4164bf19e79ba13e8f57062113303385bdcd49768f01faa428d413c  func (c *Connection) handleCancelRequest(
 6f0ed9342a0e686e52962ef997d7fdf71c9fb2a0bc8bf3556d9b5ed480d4e2a6  func (c *Connection) shutdownReceive(
-c640f2ee2a9a2b436d655c77b70f0259e3b3601e3eb7dc4480ac56f115b2443d  func (c *Connection) processNotifications(
+441f02c6ebe6c70bb2fec13d0db6148c91cf8644714464585f7de06fd939d4f7  func (c *Connection) processNotifications(
 cc45ec3aebaa52baeccf5fe70bfe2fb98d5c82a94b1dfc98b228851513c9884e  func (c *Connection) handleResponse(
-bbff422e2d398570de056dd4f183df78675c370e530e5e534a5194df0bfa5c1c  func SendRequest[T any](c *Connection,
+29e323926c8e91bd597d90c3e238130b81463d69b7c1b7344e58626f02ddd2e5  func SendRequest[T any](c *Connection,
 89eec2e3bd7ffcafedd0bcb6d8f1fef895add39f3342df64373b76eb1641cb9a  func (c *Connection) SendRequestNoResult(
 e32170119d89aa2e0a0f489d825d1a888e7f96c45080a6c8faa384e6a54d9ad9  func (c *Connection) sendRequest(
 e7b168edfdd67c082d134dc316a4cc96f9eabc630fc2e294aa77afd7a52ea8b9  func (r *sentRequest) wait(

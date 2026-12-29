@@ -51,11 +51,11 @@ const authMethod acp.AuthMethodId = "tck"
 var (
 	_ acp.Agent                         = (*agent)(nil)
 	_ acp.AgentLoader                   = (*agent)(nil)
-	_ acp.AgentUnstableAuthStatus       = (*agent)(nil)
+	_ acp.AgentAuthStatus               = (*agent)(nil)
 	_ acp.AgentUnstableArchiveSession   = (*agent)(nil)
 	_ acp.AgentUnstableUnarchiveSession = (*agent)(nil)
 	_ acp.AgentUnstableForkSession      = (*agent)(nil)
-	_ acp.AgentUnstableSessionOptions   = (*agent)(nil)
+	_ acp.AgentSessionOptions           = (*agent)(nil)
 )
 
 type agent struct {
@@ -242,13 +242,13 @@ func (a *agent) Logout(ctx context.Context, p acp.LogoutRequest) (acp.LogoutResp
 	return acp.LogoutResponse{}, nil
 }
 
-func (a *agent) UnstableAuthStatus(ctx context.Context, p acp.UnstableAuthStatusRequest) (acp.UnstableAuthStatusResponse, error) {
+func (a *agent) AuthStatus(ctx context.Context, p acp.AuthStatusRequest) (acp.AuthStatusResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.authenticated {
-		return acp.UnstableAuthStatusResponse{State: acp.UnstableAuthStateAuthenticated}, nil
+		return acp.AuthStatusResponse{State: acp.AuthStateAuthenticated}, nil
 	}
-	return acp.UnstableAuthStatusResponse{State: acp.UnstableAuthStateUnauthenticated}, nil
+	return acp.AuthStatusResponse{State: acp.AuthStateUnauthenticated}, nil
 }
 
 // setup is what every request that opens a session (new, load, resume,
@@ -439,11 +439,11 @@ func (a *agent) ResumeSession(ctx context.Context, p acp.ResumeSessionRequest) (
 	return resp, nil
 }
 
-// UnstableSessionOptions returns the options a session would start with, or
+// SessionOptions returns the options a session would start with, or
 // those of the session it names, and changes nothing.
-func (a *agent) UnstableSessionOptions(ctx context.Context, p acp.UnstableSessionOptionsRequest) (acp.UnstableSessionOptionsResponse, error) {
+func (a *agent) SessionOptions(ctx context.Context, p acp.SessionOptionsRequest) (acp.SessionOptionsResponse, error) {
 	if err := (setup{cwd: p.Cwd, dirs: p.AdditionalDirectories}).check(); err != nil {
-		return acp.UnstableSessionOptionsResponse{}, err
+		return acp.SessionOptionsResponse{}, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -451,13 +451,13 @@ func (a *agent) UnstableSessionOptions(ctx context.Context, p acp.UnstableSessio
 	if p.SessionId != nil {
 		var err error
 		if s, err = a.lookup(*p.SessionId, false); err != nil {
-			return acp.UnstableSessionOptionsResponse{}, err
+			return acp.SessionOptionsResponse{}, err
 		}
 		if err := reopenable(s, setup{cwd: p.Cwd}); err != nil {
-			return acp.UnstableSessionOptionsResponse{}, err
+			return acp.SessionOptionsResponse{}, err
 		}
 	}
-	return acp.UnstableSessionOptionsResponse{Modes: s.modes(), ConfigOptions: s.configOptions(a.booleans())}, nil
+	return acp.SessionOptionsResponse{Modes: s.modes(), ConfigOptions: s.configOptions(a.booleans())}, nil
 }
 
 // close ends the session's turn, stops its MCP servers and leaves it

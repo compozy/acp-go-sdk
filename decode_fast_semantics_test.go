@@ -56,6 +56,9 @@ var semanticSeeds = []struct {
 	{typeOf[PromptResponse](), `{"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3,"thoughtTokens":4,"cachedReadTokens":5,"cachedWriteTokens":6}}`},
 	{typeOf[Error](), `{"code":-32602,"message":"m","data":null}`},
 	{typeOf[ErrorCode](), `-32700`},
+	{typeOf[UnstableErrorCode](), `-32003`},
+	{typeOf[UsageUpdate](), `{"used":7,"size":10,"cumulativeUsage":{"inputTokens":3,"outputTokens":4,"totalTokens":7}}`},
+	{typeOf[TokenUsage](), `{"usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3,"thoughtTokens":4,"cachedReadTokens":5,"cachedWriteTokens":6}}`},
 }
 
 // spans returns, for b at offset at of the input, the span of each member

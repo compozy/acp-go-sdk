@@ -17,10 +17,11 @@ import (
 type ConnectionOption func(*connectionConfig)
 
 type connectionConfig struct {
-	byteBudget             int
-	maxInboundRequests     int
-	maxQueuedNotifications int
-	hooks                  connectionHooks
+	byteBudget               int
+	maxInboundRequests       int
+	maxQueuedNotifications   int
+	notificationBackpressure bool
+	hooks                    connectionHooks
 }
 
 const (
@@ -57,8 +58,9 @@ func WithMaxInboundRequests(n int) ConnectionOption {
 }
 
 // WithMaxQueuedNotifications sets how many notifications from the peer wait
-// at once for the notification handler that runs. One more closes the
-// connection. The default is 1024. WithMaxQueuedNotifications panics if n < 1.
+// at once for the notification handler that runs. By default, one more closes
+// the connection. WithNotificationBackpressure lets the reader wait for space.
+// The default is 1024. WithMaxQueuedNotifications panics if n < 1.
 func WithMaxQueuedNotifications(n int) ConnectionOption {
 	mustBePositive("WithMaxQueuedNotifications", n)
 	return func(l *connectionConfig) { l.maxQueuedNotifications = n }

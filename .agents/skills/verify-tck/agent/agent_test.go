@@ -101,7 +101,7 @@ func (c *client) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitReq
 	return acp.WaitForTerminalExitResponse{}, acp.NewMethodNotFound("terminal/wait_for_exit")
 }
 
-func (c *client) UnstableAuthStatusUpdate(context.Context, acp.UnstableAuthStatusUpdateNotification) error {
+func (c *client) AuthStatusUpdate(context.Context, acp.AuthStatusUpdateNotification) error {
 	return nil
 }
 
@@ -202,15 +202,15 @@ func TestAgent_InvalidParams(t *testing.T) {
 	wantCode(t, "list with a cursor", err, -32602, "")
 	_, err = conn.ListSessions(ctx, acp.ListSessionsRequest{Cwd: acp.Ptr("relative/dir")})
 	wantCode(t, "list with a relative cwd", err, -32602, "")
-	_, err = conn.UnstableSessionOptions(ctx, acp.UnstableSessionOptionsRequest{Cwd: "relative/dir"})
+	_, err = conn.SessionOptions(ctx, acp.SessionOptionsRequest{Cwd: "relative/dir"})
 	wantCode(t, "options for a relative cwd", err, -32602, "")
-	_, err = conn.UnstableSessionOptions(ctx, acp.UnstableSessionOptionsRequest{Cwd: t.TempDir(), AdditionalDirectories: []string{"relative/dir"}})
+	_, err = conn.SessionOptions(ctx, acp.SessionOptionsRequest{Cwd: t.TempDir(), AdditionalDirectories: []string{"relative/dir"}})
 	wantCode(t, "options for a relative additional directory", err, -32602, "")
 	_, err = conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: sid, Cwd: t.TempDir(), McpServers: []acp.McpServer{}})
 	wantCode(t, "load with another cwd", err, -32602, "")
 	_, err = conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sid, Cwd: t.TempDir()})
 	wantCode(t, "resume with another cwd", err, -32602, "")
-	_, err = conn.UnstableSessionOptions(ctx, acp.UnstableSessionOptionsRequest{SessionId: &sid, Cwd: t.TempDir()})
+	_, err = conn.SessionOptions(ctx, acp.SessionOptionsRequest{SessionId: &sid, Cwd: t.TempDir()})
 	wantCode(t, "options for a session with another cwd", err, -32602, "")
 	_, err = conn.UnstableForkSession(ctx, acp.UnstableForkSessionRequest{SessionId: sid, Cwd: t.TempDir(), McpServers: []acp.McpServer{}, CursorId: acp.Ptr(acp.CursorId("never-issued"))})
 	wantCode(t, "fork at a cursor", err, -32602, "")

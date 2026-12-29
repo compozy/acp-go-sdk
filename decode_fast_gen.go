@@ -55,6 +55,7 @@ func (v *AgentCapabilities) decodeFast(b []byte) bool {
 		McpCapabilities     []byte
 		PromptCapabilities  []byte
 		Providers           []byte
+		Quota               []byte
 		SessionCapabilities []byte
 	}
 	var w fastObject
@@ -87,6 +88,10 @@ func (v *AgentCapabilities) decodeFast(b []byte) bool {
 			if string(w.key) != "providers" || !w.once(&raw.Providers) {
 				return false
 			}
+		case "quota":
+			if string(w.key) != "quota" || !w.once(&raw.Quota) {
+				return false
+			}
 		case "sessioncapabilities":
 			if string(w.key) != "sessionCapabilities" || !w.once(&raw.SessionCapabilities) {
 				return false
@@ -115,6 +120,9 @@ func (v *AgentCapabilities) decodeFast(b []byte) bool {
 	}
 	fastLenient(raw.Providers, &v.Providers, func(d **ProvidersCapabilities, b []byte) bool {
 		return fastPtr(d, b, (*ProvidersCapabilities).decodeFast)
+	})
+	fastLenient(raw.Quota, &v.Quota, func(d **QuotaCapabilities, b []byte) bool {
+		return fastPtr(d, b, (*QuotaCapabilities).decodeFast)
 	})
 	if !fastLenient(raw.SessionCapabilities, &v.SessionCapabilities, (*SessionCapabilities).decodeFast) {
 		setDefault(&v.SessionCapabilities, "{}")
@@ -412,6 +420,82 @@ func (v *AudioContent) decodeFast(b []byte) bool {
 	return true
 }
 
+func (v *AuthAccount) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta         []byte
+		Active       []byte
+		Description  []byte
+		Email        []byte
+		Label        []byte
+		Name         []byte
+		Organization []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "active":
+			if string(w.key) != "active" || !w.once(&raw.Active) {
+				return false
+			}
+		case "description":
+			if string(w.key) != "description" || !w.once(&raw.Description) {
+				return false
+			}
+		case "email":
+			if string(w.key) != "email" || !w.once(&raw.Email) {
+				return false
+			}
+		case "label":
+			if string(w.key) != "label" || !w.once(&raw.Label) || !fastString(&v.Label, raw.Label) {
+				return false
+			}
+		case "name":
+			if string(w.key) != "name" || !w.once(&raw.Name) {
+				return false
+			}
+		case "organization":
+			if string(w.key) != "organization" || !w.once(&raw.Organization) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenient(raw.Active, &v.Active, func(d **bool, b []byte) bool {
+		return fastPtr(d, b, fastBool[bool])
+	})
+	fastLenient(raw.Description, &v.Description, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Email, &v.Email, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Name, &v.Name, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Organization, &v.Organization, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !(raw.Label != nil && string(raw.Label) != "null") && (maybeAbsent(&v.Label)) {
+		return false
+	}
+	return true
+}
+
 func (v *AuthCapabilities) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -699,6 +783,10 @@ func (v *AuthMethodTerminal) decodeFast(b []byte) bool {
 	return true
 }
 
+func (v *AuthState) decodeFast(b []byte) bool {
+	return fastString(v, b)
+}
+
 func (v *AuthStatusCapabilities) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -724,6 +812,118 @@ func (v *AuthStatusCapabilities) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	return true
+}
+
+func (v *AuthStatusRequest) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	return true
+}
+
+func (v *AuthStatusResponse) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta     []byte
+		Accounts []byte
+		State    []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "accounts":
+			if string(w.key) != "accounts" || !w.once(&raw.Accounts) {
+				return false
+			}
+		case "state":
+			if string(w.key) != "state" || !w.once(&raw.State) || !v.State.decodeFast(raw.State) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenientItems(raw.Accounts, &v.Accounts, (*AuthAccount).decodeFast, shapeAuthAccount)
+	if !(raw.State != nil && string(raw.State) != "null") && (maybeAbsent(&v.State)) {
+		return false
+	}
+	return true
+}
+
+func (v *AuthStatusUpdateNotification) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta     []byte
+		Accounts []byte
+		State    []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "accounts":
+			if string(w.key) != "accounts" || !w.once(&raw.Accounts) {
+				return false
+			}
+		case "state":
+			if string(w.key) != "state" || !w.once(&raw.State) || !v.State.decodeFast(raw.State) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenientItems(raw.Accounts, &v.Accounts, (*AuthAccount).decodeFast, shapeAuthAccount)
+	if !(raw.State != nil && string(raw.State) != "null") && (maybeAbsent(&v.State)) {
+		return false
+	}
 	return true
 }
 
@@ -1391,6 +1591,7 @@ func (v *ClientSessionCapabilities) decodeFast(b []byte) bool {
 		Cursors           []byte
 		Notices           []byte
 		PromptSuggestions []byte
+		TokenUsage        []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -1422,6 +1623,10 @@ func (v *ClientSessionCapabilities) decodeFast(b []byte) bool {
 			if string(w.key) != "promptSuggestions" || !w.once(&raw.PromptSuggestions) {
 				return false
 			}
+		case "tokenusage":
+			if string(w.key) != "tokenUsage" || !w.once(&raw.TokenUsage) {
+				return false
+			}
 		default:
 			if !w.skip() {
 				return false
@@ -1446,6 +1651,9 @@ func (v *ClientSessionCapabilities) decodeFast(b []byte) bool {
 	})
 	fastLenient(raw.PromptSuggestions, &v.PromptSuggestions, func(d **PromptSuggestionsCapabilities, b []byte) bool {
 		return fastPtr(d, b, (*PromptSuggestionsCapabilities).decodeFast)
+	})
+	fastLenient(raw.TokenUsage, &v.TokenUsage, func(d **TokenUsageCapabilities, b []byte) bool {
+		return fastPtr(d, b, (*TokenUsageCapabilities).decodeFast)
 	})
 	return true
 }
@@ -2763,6 +2971,90 @@ func (v *CreateTerminalResponse) decodeFast(b []byte) bool {
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
 	if !(raw.TerminalId != nil && string(raw.TerminalId) != "null") && (maybeAbsent(&v.TerminalId)) {
+		return false
+	}
+	return true
+}
+
+func (v *CumulativeUsage) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta              []byte
+		CachedReadTokens  []byte
+		CachedWriteTokens []byte
+		InputTokens       []byte
+		Models            []byte
+		OutputTokens      []byte
+		ThoughtTokens     []byte
+		TotalTokens       []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "cachedreadtokens":
+			if string(w.key) != "cachedReadTokens" || !w.once(&raw.CachedReadTokens) {
+				return false
+			}
+		case "cachedwritetokens":
+			if string(w.key) != "cachedWriteTokens" || !w.once(&raw.CachedWriteTokens) {
+				return false
+			}
+		case "inputtokens":
+			if string(w.key) != "inputTokens" || !w.once(&raw.InputTokens) {
+				return false
+			}
+		case "models":
+			if string(w.key) != "models" || !w.once(&raw.Models) {
+				return false
+			}
+		case "outputtokens":
+			if string(w.key) != "outputTokens" || !w.once(&raw.OutputTokens) {
+				return false
+			}
+		case "thoughttokens":
+			if string(w.key) != "thoughtTokens" || !w.once(&raw.ThoughtTokens) {
+				return false
+			}
+		case "totaltokens":
+			if string(w.key) != "totalTokens" || !w.once(&raw.TotalTokens) || !fastUint(&v.TotalTokens, raw.TotalTokens) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenient(raw.CachedReadTokens, &v.CachedReadTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	fastLenient(raw.CachedWriteTokens, &v.CachedWriteTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	fastLenient(raw.InputTokens, &v.InputTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	fastLenient(raw.Models, &v.Models, func(d *[]ModelUsage, b []byte) bool {
+		return fastSlice(d, b, (*ModelUsage).decodeFast)
+	}, shapeCumulativeUsageModels)
+	fastLenient(raw.OutputTokens, &v.OutputTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	fastLenient(raw.ThoughtTokens, &v.ThoughtTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	if !(raw.TotalTokens != nil && string(raw.TotalTokens) != "null") && (maybeAbsent(&v.TotalTokens)) {
 		return false
 	}
 	return true
@@ -4938,7 +5230,6 @@ func (v *IdleStateUpdateEndTurn) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -4954,10 +5245,6 @@ func (v *IdleStateUpdateEndTurn) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -4968,9 +5255,6 @@ func (v *IdleStateUpdateEndTurn) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -4982,7 +5266,6 @@ func (v *IdleStateUpdateMaxTokens) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -4998,10 +5281,6 @@ func (v *IdleStateUpdateMaxTokens) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -5012,9 +5291,6 @@ func (v *IdleStateUpdateMaxTokens) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5026,7 +5302,6 @@ func (v *IdleStateUpdateMaxTurnRequests) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5042,10 +5317,6 @@ func (v *IdleStateUpdateMaxTurnRequests) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -5056,9 +5327,6 @@ func (v *IdleStateUpdateMaxTurnRequests) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5070,7 +5338,6 @@ func (v *IdleStateUpdateRefusal) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5086,10 +5353,6 @@ func (v *IdleStateUpdateRefusal) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -5100,9 +5363,6 @@ func (v *IdleStateUpdateRefusal) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5114,7 +5374,6 @@ func (v *IdleStateUpdateCancelled) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5130,10 +5389,6 @@ func (v *IdleStateUpdateCancelled) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -5144,9 +5399,6 @@ func (v *IdleStateUpdateCancelled) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5159,7 +5411,6 @@ func (v *IdleStateUpdateError) decodeFast(b []byte) bool {
 		Meta       []byte
 		Error      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5179,10 +5430,6 @@ func (v *IdleStateUpdateError) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -5196,9 +5443,6 @@ func (v *IdleStateUpdateError) decodeFast(b []byte) bool {
 	fastLenient(raw.Error, &v.Error, func(d **Error, b []byte) bool {
 		return fastPtr(d, b, (*Error).decodeFast)
 	}, shapeError)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5210,7 +5454,6 @@ func (v *IdleStateUpdateOther) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5226,10 +5469,6 @@ func (v *IdleStateUpdateOther) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.keep(&v.AdditionalProperties) {
 				return false
@@ -5240,9 +5479,6 @@ func (v *IdleStateUpdateOther) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -5252,8 +5488,7 @@ func (v *IdleStateUpdateOther) decodeFast(b []byte) bool {
 func (v *IdleStateUpdateNone) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta  []byte
-		Usage []byte
+		Meta []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -5263,10 +5498,6 @@ func (v *IdleStateUpdateNone) decodeFast(b []byte) bool {
 		switch string(w.folded()) {
 		case "_meta":
 			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
 				return false
 			}
 		default:
@@ -5279,9 +5510,6 @@ func (v *IdleStateUpdateNone) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	return true
 }
 
@@ -6629,6 +6857,47 @@ func (v *MessageId) decodeFast(b []byte) bool {
 	return fastString(v, b)
 }
 
+func (v *ModelUsage) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta  []byte
+		Model []byte
+		Usage []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "model":
+			if string(w.key) != "model" || !w.once(&raw.Model) || !fastString(&v.Model, raw.Model) {
+				return false
+			}
+		case "usage":
+			if string(w.key) != "usage" || !w.once(&raw.Usage) || !v.Usage.decodeFast(raw.Usage) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if !(raw.Model != nil && string(raw.Model) != "null" && raw.Usage != nil && string(raw.Usage) != "null") && (maybeAbsent(&v.Model) || maybeAbsent(&v.Usage)) {
+		return false
+	}
+	return true
+}
+
 func (v *MultiSelectItemsString) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -7643,7 +7912,6 @@ func (v *PromptResponse) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta       []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -7659,10 +7927,6 @@ func (v *PromptResponse) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !v.StopReason.decodeFast(raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -7673,9 +7937,6 @@ func (v *PromptResponse) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -7898,6 +8159,34 @@ func (v *ProtocolVersion) decodeFast(b []byte) bool {
 }
 
 func (v *ProvidersCapabilities) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	return true
+}
+
+func (v *QuotaCapabilities) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
 		Meta []byte
@@ -9744,6 +10033,102 @@ func (v *SessionOptionsCapabilities) decodeFast(b []byte) bool {
 	return true
 }
 
+func (v *SessionOptionsRequest) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta                  []byte
+		AdditionalDirectories []byte
+		Cwd                   []byte
+		SessionId             []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "additionaldirectories":
+			if string(w.key) != "additionalDirectories" || !w.once(&raw.AdditionalDirectories) {
+				return false
+			}
+		case "cwd":
+			if string(w.key) != "cwd" || !w.once(&raw.Cwd) || !fastString(&v.Cwd, raw.Cwd) {
+				return false
+			}
+		case "sessionid":
+			if string(w.key) != "sessionId" || !w.once(&raw.SessionId) || !fastPtr(&v.SessionId, raw.SessionId, (*SessionId).decodeFast) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if hasNullItem(raw.AdditionalDirectories) {
+		return false
+	}
+	if _, ok := fastField(raw.AdditionalDirectories, &v.AdditionalDirectories, func(d *[]string, b []byte) bool {
+		return fastSlice(d, b, fastString[string])
+	}); !ok {
+		return false
+	}
+	if !(raw.Cwd != nil && string(raw.Cwd) != "null") && (maybeAbsent(&v.Cwd)) {
+		return false
+	}
+	return true
+}
+
+func (v *SessionOptionsResponse) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta          []byte
+		ConfigOptions []byte
+		Modes         []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "configoptions":
+			if string(w.key) != "configOptions" || !w.once(&raw.ConfigOptions) {
+				return false
+			}
+		case "modes":
+			if string(w.key) != "modes" || !w.once(&raw.Modes) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenientItems(raw.ConfigOptions, &v.ConfigOptions, (*SessionConfigOption).decodeFast, shapeSessionConfigOption)
+	fastLenient(raw.Modes, &v.Modes, func(d **SessionModeState, b []byte) bool {
+		return fastPtr(d, b, (*SessionModeState).decodeFast)
+	}, shapeSessionModeState)
+	return true
+}
+
 func (v *SessionReference) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -10596,11 +10981,12 @@ func (v *SessionSessionInfoUpdate) decodeFast(b []byte) bool {
 func (v *SessionUsageUpdate) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta          []byte
-		Cost          []byte
-		SessionUpdate []byte
-		Size          []byte
-		Used          []byte
+		Meta            []byte
+		Cost            []byte
+		CumulativeUsage []byte
+		SessionUpdate   []byte
+		Size            []byte
+		Used            []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -10614,6 +11000,10 @@ func (v *SessionUsageUpdate) decodeFast(b []byte) bool {
 			}
 		case "cost":
 			if string(w.key) != "cost" || !w.once(&raw.Cost) {
+				return false
+			}
+		case "cumulativeusage":
+			if string(w.key) != "cumulativeUsage" || !w.once(&raw.CumulativeUsage) {
 				return false
 			}
 		case "sessionupdate":
@@ -10641,6 +11031,7 @@ func (v *SessionUsageUpdate) decodeFast(b []byte) bool {
 	fastLenient(raw.Cost, &v.Cost, func(d **Cost, b []byte) bool {
 		return fastPtr(d, b, (*Cost).decodeFast)
 	}, shapeCost)
+	fastPatchLenient(raw.CumulativeUsage, &v.CumulativeUsage, (*CumulativeUsage).decodeFast, shapeCumulativeUsage)
 	if !(raw.SessionUpdate != nil && string(raw.SessionUpdate) != "null" && raw.Size != nil && string(raw.Size) != "null" && raw.Used != nil && string(raw.Used) != "null") && (maybeAbsent(&v.SessionUpdate) || maybeAbsent(&v.Size) || maybeAbsent(&v.Used)) {
 		return false
 	}
@@ -10899,6 +11290,55 @@ func (v *SessionCursorUpdate) decodeFast(b []byte) bool {
 	}
 	fastPatchLenient(raw.Capabilities, &v.Capabilities, (*CursorCapabilities).decodeFast)
 	if !(raw.CursorId != nil && string(raw.CursorId) != "null" && raw.SessionUpdate != nil && string(raw.SessionUpdate) != "null") && (maybeAbsent(&v.CursorId) || maybeAbsent(&v.SessionUpdate)) {
+		return false
+	}
+	return true
+}
+
+func (v *SessionUpdateTokenUsage) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta          []byte
+		Model         []byte
+		SessionUpdate []byte
+		Usage         []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "model":
+			if string(w.key) != "model" || !w.once(&raw.Model) {
+				return false
+			}
+		case "sessionupdate":
+			if string(w.key) != "sessionUpdate" || !w.once(&raw.SessionUpdate) || !fastString(&v.SessionUpdate, raw.SessionUpdate) {
+				return false
+			}
+		case "usage":
+			if string(w.key) != "usage" || !w.once(&raw.Usage) || !v.Usage.decodeFast(raw.Usage) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenient(raw.Model, &v.Model, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !(raw.SessionUpdate != nil && string(raw.SessionUpdate) != "null" && raw.Usage != nil && string(raw.Usage) != "null") && (maybeAbsent(&v.SessionUpdate) || maybeAbsent(&v.Usage)) {
 		return false
 	}
 	return true
@@ -11224,6 +11664,12 @@ func (u *SessionUpdate) decodeFast(b []byte) bool {
 				u.CursorUpdate = &v
 				return true
 			}
+		case "token_usage":
+			var v SessionUpdateTokenUsage
+			if fastOrExact(&v, b, (*SessionUpdateTokenUsage).decodeFast) {
+				u.TokenUsage = &v
+				return true
+			}
 		case "subagent_update":
 			var v SessionSubagentUpdate
 			if fastOrExact(&v, b, (*SessionSubagentUpdate).decodeFast) {
@@ -11488,6 +11934,83 @@ func (v *SetSessionModeResponse) decodeFast(b []byte) bool {
 	return true
 }
 
+func (v *SetSessionTitleRequest) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta      []byte
+		SessionId []byte
+		Title     []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "sessionid":
+			if string(w.key) != "sessionId" || !w.once(&raw.SessionId) || !v.SessionId.decodeFast(raw.SessionId) {
+				return false
+			}
+		case "title":
+			if string(w.key) != "title" || !w.once(&raw.Title) || !fastString(&v.Title, raw.Title) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if !(raw.SessionId != nil && string(raw.SessionId) != "null" && raw.Title != nil && string(raw.Title) != "null") && (maybeAbsent(&v.SessionId) || maybeAbsent(&v.Title)) {
+		return false
+	}
+	return true
+}
+
+func (v *SetSessionTitleResponse) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta  []byte
+		Title []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "title":
+			if string(w.key) != "title" || !w.once(&raw.Title) || !fastString(&v.Title, raw.Title) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if !(raw.Title != nil && string(raw.Title) != "null") && (maybeAbsent(&v.Title)) {
+		return false
+	}
+	return true
+}
+
 func (v *StateUpdateRunning) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -11530,7 +12053,6 @@ func (v *StateUpdateIdleEndTurn) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11550,10 +12072,6 @@ func (v *StateUpdateIdleEndTurn) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11564,9 +12082,6 @@ func (v *StateUpdateIdleEndTurn) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11579,7 +12094,6 @@ func (v *StateUpdateIdleMaxTokens) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11599,10 +12113,6 @@ func (v *StateUpdateIdleMaxTokens) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11613,9 +12123,6 @@ func (v *StateUpdateIdleMaxTokens) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11628,7 +12135,6 @@ func (v *StateUpdateIdleMaxTurnRequests) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11648,10 +12154,6 @@ func (v *StateUpdateIdleMaxTurnRequests) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11662,9 +12164,6 @@ func (v *StateUpdateIdleMaxTurnRequests) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11677,7 +12176,6 @@ func (v *StateUpdateIdleRefusal) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11697,10 +12195,6 @@ func (v *StateUpdateIdleRefusal) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11711,9 +12205,6 @@ func (v *StateUpdateIdleRefusal) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11726,7 +12217,6 @@ func (v *StateUpdateIdleCancelled) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11746,10 +12236,6 @@ func (v *StateUpdateIdleCancelled) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11760,9 +12246,6 @@ func (v *StateUpdateIdleCancelled) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11776,7 +12259,6 @@ func (v *StateUpdateIdleError) decodeFast(b []byte) bool {
 		Error      []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11800,10 +12282,6 @@ func (v *StateUpdateIdleError) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11817,9 +12295,6 @@ func (v *StateUpdateIdleError) decodeFast(b []byte) bool {
 	fastLenient(raw.Error, &v.Error, func(d **Error, b []byte) bool {
 		return fastPtr(d, b, (*Error).decodeFast)
 	}, shapeError)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11832,7 +12307,6 @@ func (v *StateUpdateIdleOther) decodeFast(b []byte) bool {
 		Meta       []byte
 		State      []byte
 		StopReason []byte
-		Usage      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11852,10 +12326,6 @@ func (v *StateUpdateIdleOther) decodeFast(b []byte) bool {
 			if string(w.key) != "stopReason" || !w.once(&raw.StopReason) || !fastString(&v.StopReason, raw.StopReason) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.keep(&v.AdditionalProperties) {
 				return false
@@ -11866,9 +12336,6 @@ func (v *StateUpdateIdleOther) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null" && raw.StopReason != nil && string(raw.StopReason) != "null") && (maybeAbsent(&v.State) || maybeAbsent(&v.StopReason)) {
 		return false
 	}
@@ -11880,7 +12347,6 @@ func (v *StateUpdateIdleNone) decodeFast(b []byte) bool {
 	var raw struct {
 		Meta  []byte
 		State []byte
-		Usage []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -11896,10 +12362,6 @@ func (v *StateUpdateIdleNone) decodeFast(b []byte) bool {
 			if string(w.key) != "state" || !w.once(&raw.State) || !fastString(&v.State, raw.State) {
 				return false
 			}
-		case "usage":
-			if string(w.key) != "usage" || !w.once(&raw.Usage) {
-				return false
-			}
 		default:
 			if !w.skip() {
 				return false
@@ -11910,9 +12372,6 @@ func (v *StateUpdateIdleNone) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Usage, &v.Usage, func(d **Usage, b []byte) bool {
-		return fastPtr(d, b, (*Usage).decodeFast)
-	}, shapeUsage)
 	if !(raw.State != nil && string(raw.State) != "null") && (maybeAbsent(&v.State)) {
 		return false
 	}
@@ -12797,6 +13256,54 @@ func (v *TitledMultiSelectItems) decodeFast(b []byte) bool {
 	return true
 }
 
+func (v *TokenUsage) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta  []byte
+		Model []byte
+		Usage []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "model":
+			if string(w.key) != "model" || !w.once(&raw.Model) {
+				return false
+			}
+		case "usage":
+			if string(w.key) != "usage" || !w.once(&raw.Usage) || !v.Usage.decodeFast(raw.Usage) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenient(raw.Model, &v.Model, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !(raw.Usage != nil && string(raw.Usage) != "null") && (maybeAbsent(&v.Usage)) {
+		return false
+	}
+	return true
+}
+
+func (v *TokenUsageCapabilities) decodeFast(b []byte) bool {
+	return fastEmpty(b)
+}
+
 func (v *ToolCall) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -13345,198 +13852,6 @@ func (v *UnstableArchiveSessionResponse) decodeFast(b []byte) bool {
 	return true
 }
 
-func (v *UnstableAuthAccount) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta         []byte
-		Active       []byte
-		Description  []byte
-		Email        []byte
-		Label        []byte
-		Name         []byte
-		Organization []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "active":
-			if string(w.key) != "active" || !w.once(&raw.Active) {
-				return false
-			}
-		case "description":
-			if string(w.key) != "description" || !w.once(&raw.Description) {
-				return false
-			}
-		case "email":
-			if string(w.key) != "email" || !w.once(&raw.Email) {
-				return false
-			}
-		case "label":
-			if string(w.key) != "label" || !w.once(&raw.Label) || !fastString(&v.Label, raw.Label) {
-				return false
-			}
-		case "name":
-			if string(w.key) != "name" || !w.once(&raw.Name) {
-				return false
-			}
-		case "organization":
-			if string(w.key) != "organization" || !w.once(&raw.Organization) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenient(raw.Active, &v.Active, func(d **bool, b []byte) bool {
-		return fastPtr(d, b, fastBool[bool])
-	})
-	fastLenient(raw.Description, &v.Description, func(d **string, b []byte) bool {
-		return fastPtr(d, b, fastString[string])
-	})
-	fastLenient(raw.Email, &v.Email, func(d **string, b []byte) bool {
-		return fastPtr(d, b, fastString[string])
-	})
-	fastLenient(raw.Name, &v.Name, func(d **string, b []byte) bool {
-		return fastPtr(d, b, fastString[string])
-	})
-	fastLenient(raw.Organization, &v.Organization, func(d **string, b []byte) bool {
-		return fastPtr(d, b, fastString[string])
-	})
-	if !(raw.Label != nil && string(raw.Label) != "null") && (maybeAbsent(&v.Label)) {
-		return false
-	}
-	return true
-}
-
-func (v *UnstableAuthState) decodeFast(b []byte) bool {
-	return fastString(v, b)
-}
-
-func (v *UnstableAuthStatusRequest) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	return true
-}
-
-func (v *UnstableAuthStatusResponse) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta     []byte
-		Accounts []byte
-		State    []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "accounts":
-			if string(w.key) != "accounts" || !w.once(&raw.Accounts) {
-				return false
-			}
-		case "state":
-			if string(w.key) != "state" || !w.once(&raw.State) || !v.State.decodeFast(raw.State) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenientItems(raw.Accounts, &v.Accounts, (*UnstableAuthAccount).decodeFast, shapeUnstableAuthAccount)
-	if !(raw.State != nil && string(raw.State) != "null") && (maybeAbsent(&v.State)) {
-		return false
-	}
-	return true
-}
-
-func (v *UnstableAuthStatusUpdateNotification) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta     []byte
-		Accounts []byte
-		State    []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "accounts":
-			if string(w.key) != "accounts" || !w.once(&raw.Accounts) {
-				return false
-			}
-		case "state":
-			if string(w.key) != "state" || !w.once(&raw.State) || !v.State.decodeFast(raw.State) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenientItems(raw.Accounts, &v.Accounts, (*UnstableAuthAccount).decodeFast, shapeUnstableAuthAccount)
-	if !(raw.State != nil && string(raw.State) != "null") && (maybeAbsent(&v.State)) {
-		return false
-	}
-	return true
-}
-
 func (v *UnstableDisableProviderRequest) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -13599,6 +13914,135 @@ func (v *UnstableDisableProviderResponse) decodeFast(b []byte) bool {
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
 	return true
+}
+
+func (v *UnstableErrorCodeParseError) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeInvalidRequest) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeMethodNotFound) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeInvalidParams) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeInternalError) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeRequestCancelled) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeAuthenticationRequired) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeResourceNotFound) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeQuotaExceeded) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeOverloaded) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (v *UnstableErrorCodeOther) decodeFast(b []byte) bool {
+	return fastInt(v, b)
+}
+
+func (u *UnstableErrorCode) decodeFast(b []byte) bool {
+	// null selects the null variant and no other.
+	if b[0] == 'n' {
+		return false
+	}
+	{
+		var v UnstableErrorCodeParseError
+		if fastOrExact(&v, b, (*UnstableErrorCodeParseError).decodeFast) && v == -32700 {
+			u.ParseError = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeInvalidRequest
+		if fastOrExact(&v, b, (*UnstableErrorCodeInvalidRequest).decodeFast) && v == -32600 {
+			u.InvalidRequest = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeMethodNotFound
+		if fastOrExact(&v, b, (*UnstableErrorCodeMethodNotFound).decodeFast) && v == -32601 {
+			u.MethodNotFound = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeInvalidParams
+		if fastOrExact(&v, b, (*UnstableErrorCodeInvalidParams).decodeFast) && v == -32602 {
+			u.InvalidParams = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeInternalError
+		if fastOrExact(&v, b, (*UnstableErrorCodeInternalError).decodeFast) && v == -32603 {
+			u.InternalError = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeRequestCancelled
+		if fastOrExact(&v, b, (*UnstableErrorCodeRequestCancelled).decodeFast) && v == -32800 {
+			u.RequestCancelled = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeAuthenticationRequired
+		if fastOrExact(&v, b, (*UnstableErrorCodeAuthenticationRequired).decodeFast) && v == -32000 {
+			u.AuthenticationRequired = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeResourceNotFound
+		if fastOrExact(&v, b, (*UnstableErrorCodeResourceNotFound).decodeFast) && v == -32002 {
+			u.ResourceNotFound = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeQuotaExceeded
+		if fastOrExact(&v, b, (*UnstableErrorCodeQuotaExceeded).decodeFast) && v == -32003 {
+			u.QuotaExceeded = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeOverloaded
+		if fastOrExact(&v, b, (*UnstableErrorCodeOverloaded).decodeFast) && v == -32004 {
+			u.Overloaded = &v
+			return true
+		}
+	}
+	{
+		var v UnstableErrorCodeOther
+		if fastOrExact(&v, b, (*UnstableErrorCodeOther).decodeFast) {
+			u.Other = &v
+			return true
+		}
+	}
+	return false
 }
 
 func (v *UnstableForkSessionRequest) decodeFast(b []byte) bool {
@@ -13891,11 +14335,13 @@ func (v *UnstableMessageMcpNotification) decodeFast(b []byte) bool {
 func (v *UnstableMessageMcpRequest) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta      []byte
-		Method    []byte
-		Params    []byte
-		RequestId []byte
-		ServerId  []byte
+		Meta       []byte
+		Method     []byte
+		Params     []byte
+		RequestId  []byte
+		ServerId   []byte
+		SessionId  []byte
+		ToolCallId []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -13923,6 +14369,14 @@ func (v *UnstableMessageMcpRequest) decodeFast(b []byte) bool {
 			if string(w.key) != "serverId" || !w.once(&raw.ServerId) || !v.ServerId.decodeFast(raw.ServerId) {
 				return false
 			}
+		case "sessionid":
+			if string(w.key) != "sessionId" || !w.once(&raw.SessionId) || !fastPtr(&v.SessionId, raw.SessionId, (*SessionId).decodeFast) {
+				return false
+			}
+		case "toolcallid":
+			if string(w.key) != "toolCallId" || !w.once(&raw.ToolCallId) {
+				return false
+			}
 		default:
 			if !w.skip() {
 				return false
@@ -13933,6 +14387,9 @@ func (v *UnstableMessageMcpRequest) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	fastLenient(raw.ToolCallId, &v.ToolCallId, func(d **ToolCallId, b []byte) bool {
+		return fastPtr(d, b, (*ToolCallId).decodeFast)
+	})
 	if !(raw.Method != nil && string(raw.Method) != "null" && raw.RequestId != nil && string(raw.RequestId) != "null" && raw.ServerId != nil && string(raw.ServerId) != "null") && (maybeAbsent(&v.Method) || maybeAbsent(&v.RequestId) || maybeAbsent(&v.ServerId)) {
 		return false
 	}
@@ -14232,13 +14689,20 @@ func (v *UnstableProxySuccessorRequest) decodeFast(b []byte) bool {
 	return true
 }
 
-func (v *UnstableSessionOptionsRequest) decodeFast(b []byte) bool {
+func (v *UnstableQuotaMeter) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta                  []byte
-		AdditionalDirectories []byte
-		Cwd                   []byte
-		SessionId             []byte
+		Meta        []byte
+		Label       []byte
+		Limit       []byte
+		MeterId     []byte
+		Remaining   []byte
+		ResetsAt    []byte
+		Status      []byte
+		Unit        []byte
+		Used        []byte
+		UsedPercent []byte
+		Window      []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -14250,16 +14714,44 @@ func (v *UnstableSessionOptionsRequest) decodeFast(b []byte) bool {
 			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
 				return false
 			}
-		case "additionaldirectories":
-			if string(w.key) != "additionalDirectories" || !w.once(&raw.AdditionalDirectories) {
+		case "label":
+			if string(w.key) != "label" || !w.once(&raw.Label) {
 				return false
 			}
-		case "cwd":
-			if string(w.key) != "cwd" || !w.once(&raw.Cwd) || !fastString(&v.Cwd, raw.Cwd) {
+		case "limit":
+			if string(w.key) != "limit" || !w.once(&raw.Limit) {
 				return false
 			}
-		case "sessionid":
-			if string(w.key) != "sessionId" || !w.once(&raw.SessionId) || !fastPtr(&v.SessionId, raw.SessionId, (*SessionId).decodeFast) {
+		case "meterid":
+			if string(w.key) != "meterId" || !w.once(&raw.MeterId) || !v.MeterId.decodeFast(raw.MeterId) {
+				return false
+			}
+		case "remaining":
+			if string(w.key) != "remaining" || !w.once(&raw.Remaining) {
+				return false
+			}
+		case "resetsat":
+			if string(w.key) != "resetsAt" || !w.once(&raw.ResetsAt) {
+				return false
+			}
+		case "status":
+			if string(w.key) != "status" || !w.once(&raw.Status) {
+				return false
+			}
+		case "unit":
+			if string(w.key) != "unit" || !w.once(&raw.Unit) {
+				return false
+			}
+		case "used":
+			if string(w.key) != "used" || !w.once(&raw.Used) {
+				return false
+			}
+		case "usedpercent":
+			if string(w.key) != "usedPercent" || !w.once(&raw.UsedPercent) {
+				return false
+			}
+		case "window":
+			if string(w.key) != "window" || !w.once(&raw.Window) {
 				return false
 			}
 		default:
@@ -14272,26 +14764,57 @@ func (v *UnstableSessionOptionsRequest) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	if hasNullItem(raw.AdditionalDirectories) {
-		return false
-	}
-	if _, ok := fastField(raw.AdditionalDirectories, &v.AdditionalDirectories, func(d *[]string, b []byte) bool {
-		return fastSlice(d, b, fastString[string])
-	}); !ok {
-		return false
-	}
-	if !(raw.Cwd != nil && string(raw.Cwd) != "null") && (maybeAbsent(&v.Cwd)) {
+	fastLenient(raw.Label, &v.Label, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Limit, &v.Limit, func(d **float64, b []byte) bool {
+		return fastPtr(d, b, fastFloat[float64])
+	})
+	fastLenient(raw.Remaining, &v.Remaining, func(d **float64, b []byte) bool {
+		return fastPtr(d, b, fastFloat[float64])
+	})
+	fastLenient(raw.ResetsAt, &v.ResetsAt, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Status, &v.Status, func(d **UnstableQuotaMeterStatus, b []byte) bool {
+		return fastPtr(d, b, (*UnstableQuotaMeterStatus).decodeFast)
+	})
+	fastLenient(raw.Unit, &v.Unit, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Used, &v.Used, func(d **float64, b []byte) bool {
+		return fastPtr(d, b, fastFloat[float64])
+	})
+	fastLenient(raw.UsedPercent, &v.UsedPercent, func(d **float64, b []byte) bool {
+		return fastPtr(d, b, fastFloat[float64])
+	})
+	fastLenient(raw.Window, &v.Window, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !(raw.MeterId != nil && string(raw.MeterId) != "null") && (maybeAbsent(&v.MeterId)) {
 		return false
 	}
 	return true
 }
 
-func (v *UnstableSessionOptionsResponse) decodeFast(b []byte) bool {
+func (v *UnstableQuotaMeterId) decodeFast(b []byte) bool {
+	return fastString(v, b)
+}
+
+func (v *UnstableQuotaMeterStatus) decodeFast(b []byte) bool {
+	return fastString(v, b)
+}
+
+func (v *UnstableQuotaPool) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta          []byte
-		ConfigOptions []byte
-		Modes         []byte
+		Meta        []byte
+		Description []byte
+		Label       []byte
+		Meters      []byte
+		PoolId      []byte
+		State       []byte
+		Url         []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -14303,12 +14826,28 @@ func (v *UnstableSessionOptionsResponse) decodeFast(b []byte) bool {
 			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
 				return false
 			}
-		case "configoptions":
-			if string(w.key) != "configOptions" || !w.once(&raw.ConfigOptions) {
+		case "description":
+			if string(w.key) != "description" || !w.once(&raw.Description) {
 				return false
 			}
-		case "modes":
-			if string(w.key) != "modes" || !w.once(&raw.Modes) {
+		case "label":
+			if string(w.key) != "label" || !w.once(&raw.Label) {
+				return false
+			}
+		case "meters":
+			if string(w.key) != "meters" || !w.once(&raw.Meters) {
+				return false
+			}
+		case "poolid":
+			if string(w.key) != "poolId" || !w.once(&raw.PoolId) || !v.PoolId.decodeFast(raw.PoolId) {
+				return false
+			}
+		case "state":
+			if string(w.key) != "state" || !w.once(&raw.State) {
+				return false
+			}
+		case "url":
+			if string(w.key) != "url" || !w.once(&raw.Url) {
 				return false
 			}
 		default:
@@ -14321,10 +14860,138 @@ func (v *UnstableSessionOptionsResponse) decodeFast(b []byte) bool {
 		return false
 	}
 	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	fastLenientItems(raw.ConfigOptions, &v.ConfigOptions, (*SessionConfigOption).decodeFast, shapeSessionConfigOption)
-	fastLenient(raw.Modes, &v.Modes, func(d **SessionModeState, b []byte) bool {
-		return fastPtr(d, b, (*SessionModeState).decodeFast)
-	}, shapeSessionModeState)
+	fastLenient(raw.Description, &v.Description, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	fastLenient(raw.Label, &v.Label, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !fastLenientItems(raw.Meters, &v.Meters, (*UnstableQuotaMeter).decodeFast, shapeUnstableQuotaMeter) && raw.Meters != nil {
+		setDefault(&v.Meters, "[]")
+	}
+	fastLenient(raw.State, &v.State, func(d **UnstableQuotaPoolState, b []byte) bool {
+		return fastPtr(d, b, (*UnstableQuotaPoolState).decodeFast)
+	})
+	fastLenient(raw.Url, &v.Url, func(d **string, b []byte) bool {
+		return fastPtr(d, b, fastString[string])
+	})
+	if !(raw.Meters != nil && raw.PoolId != nil && string(raw.PoolId) != "null") && (maybeAbsent(&v.Meters) || maybeAbsent(&v.PoolId)) {
+		return false
+	}
+	return true
+}
+
+func (v *UnstableQuotaPoolId) decodeFast(b []byte) bool {
+	return fastString(v, b)
+}
+
+func (v *UnstableQuotaPoolState) decodeFast(b []byte) bool {
+	return fastString(v, b)
+}
+
+func (v *UnstableQuotaStatusRequest) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	return true
+}
+
+func (v *UnstableQuotaStatusResponse) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta  []byte
+		Pools []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "pools":
+			if string(w.key) != "pools" || !w.once(&raw.Pools) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if !fastLenientItems(raw.Pools, &v.Pools, (*UnstableQuotaPool).decodeFast, shapeUnstableQuotaPool) && raw.Pools != nil {
+		setDefault(&v.Pools, "[]")
+	}
+	if !(raw.Pools != nil) && (maybeAbsent(&v.Pools)) {
+		return false
+	}
+	return true
+}
+
+func (v *UnstableQuotaStatusUpdateNotification) decodeFast(b []byte) bool {
+	// raw holds the value of each member, nil while it is absent.
+	var raw struct {
+		Meta  []byte
+		Pools []byte
+	}
+	var w fastObject
+	if !w.start(b) {
+		return false
+	}
+	for w.next() {
+		switch string(w.folded()) {
+		case "_meta":
+			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
+				return false
+			}
+		case "pools":
+			if string(w.key) != "pools" || !w.once(&raw.Pools) {
+				return false
+			}
+		default:
+			if !w.skip() {
+				return false
+			}
+		}
+	}
+	if !w.done() {
+		return false
+	}
+	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
+	if !fastLenientItems(raw.Pools, &v.Pools, (*UnstableQuotaPool).decodeFast, shapeUnstableQuotaPool) && raw.Pools != nil {
+		setDefault(&v.Pools, "[]")
+	}
+	if !(raw.Pools != nil) && (maybeAbsent(&v.Pools)) {
+		return false
+	}
 	return true
 }
 
@@ -14491,83 +15158,6 @@ func (v *UnstableSetProviderResponse) decodeFast(b []byte) bool {
 	return true
 }
 
-func (v *UnstableSetSessionTitleRequest) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta      []byte
-		SessionId []byte
-		Title     []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "sessionid":
-			if string(w.key) != "sessionId" || !w.once(&raw.SessionId) || !v.SessionId.decodeFast(raw.SessionId) {
-				return false
-			}
-		case "title":
-			if string(w.key) != "title" || !w.once(&raw.Title) || !fastString(&v.Title, raw.Title) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	if !(raw.SessionId != nil && string(raw.SessionId) != "null" && raw.Title != nil && string(raw.Title) != "null") && (maybeAbsent(&v.SessionId) || maybeAbsent(&v.Title)) {
-		return false
-	}
-	return true
-}
-
-func (v *UnstableSetSessionTitleResponse) decodeFast(b []byte) bool {
-	// raw holds the value of each member, nil while it is absent.
-	var raw struct {
-		Meta  []byte
-		Title []byte
-	}
-	var w fastObject
-	if !w.start(b) {
-		return false
-	}
-	for w.next() {
-		switch string(w.folded()) {
-		case "_meta":
-			if string(w.key) != "_meta" || !w.once(&raw.Meta) {
-				return false
-			}
-		case "title":
-			if string(w.key) != "title" || !w.once(&raw.Title) || !fastString(&v.Title, raw.Title) {
-				return false
-			}
-		default:
-			if !w.skip() {
-				return false
-			}
-		}
-	}
-	if !w.done() {
-		return false
-	}
-	fastLenient(raw.Meta, &v.Meta, (*Meta).decodeFast)
-	if !(raw.Title != nil && string(raw.Title) != "null") && (maybeAbsent(&v.Title)) {
-		return false
-	}
-	return true
-}
-
 func (v *UnstableUnarchiveSessionRequest) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
@@ -14698,11 +15288,11 @@ func (v *Usage) decodeFast(b []byte) bool {
 				return false
 			}
 		case "inputtokens":
-			if string(w.key) != "inputTokens" || !w.once(&raw.InputTokens) || !fastUint(&v.InputTokens, raw.InputTokens) {
+			if string(w.key) != "inputTokens" || !w.once(&raw.InputTokens) {
 				return false
 			}
 		case "outputtokens":
-			if string(w.key) != "outputTokens" || !w.once(&raw.OutputTokens) || !fastUint(&v.OutputTokens, raw.OutputTokens) {
+			if string(w.key) != "outputTokens" || !w.once(&raw.OutputTokens) {
 				return false
 			}
 		case "thoughttokens":
@@ -14729,10 +15319,16 @@ func (v *Usage) decodeFast(b []byte) bool {
 	fastLenient(raw.CachedWriteTokens, &v.CachedWriteTokens, func(d **uint64, b []byte) bool {
 		return fastPtr(d, b, fastUint[uint64])
 	})
+	fastLenient(raw.InputTokens, &v.InputTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
+	fastLenient(raw.OutputTokens, &v.OutputTokens, func(d **uint64, b []byte) bool {
+		return fastPtr(d, b, fastUint[uint64])
+	})
 	fastLenient(raw.ThoughtTokens, &v.ThoughtTokens, func(d **uint64, b []byte) bool {
 		return fastPtr(d, b, fastUint[uint64])
 	})
-	if !(raw.InputTokens != nil && string(raw.InputTokens) != "null" && raw.OutputTokens != nil && string(raw.OutputTokens) != "null" && raw.TotalTokens != nil && string(raw.TotalTokens) != "null") && (maybeAbsent(&v.InputTokens) || maybeAbsent(&v.OutputTokens) || maybeAbsent(&v.TotalTokens)) {
+	if !(raw.TotalTokens != nil && string(raw.TotalTokens) != "null") && (maybeAbsent(&v.TotalTokens)) {
 		return false
 	}
 	return true
@@ -14741,10 +15337,11 @@ func (v *Usage) decodeFast(b []byte) bool {
 func (v *UsageUpdate) decodeFast(b []byte) bool {
 	// raw holds the value of each member, nil while it is absent.
 	var raw struct {
-		Meta []byte
-		Cost []byte
-		Size []byte
-		Used []byte
+		Meta            []byte
+		Cost            []byte
+		CumulativeUsage []byte
+		Size            []byte
+		Used            []byte
 	}
 	var w fastObject
 	if !w.start(b) {
@@ -14758,6 +15355,10 @@ func (v *UsageUpdate) decodeFast(b []byte) bool {
 			}
 		case "cost":
 			if string(w.key) != "cost" || !w.once(&raw.Cost) {
+				return false
+			}
+		case "cumulativeusage":
+			if string(w.key) != "cumulativeUsage" || !w.once(&raw.CumulativeUsage) {
 				return false
 			}
 		case "size":
@@ -14781,6 +15382,7 @@ func (v *UsageUpdate) decodeFast(b []byte) bool {
 	fastLenient(raw.Cost, &v.Cost, func(d **Cost, b []byte) bool {
 		return fastPtr(d, b, (*Cost).decodeFast)
 	}, shapeCost)
+	fastPatchLenient(raw.CumulativeUsage, &v.CumulativeUsage, (*CumulativeUsage).decodeFast, shapeCumulativeUsage)
 	if !(raw.Size != nil && string(raw.Size) != "null" && raw.Used != nil && string(raw.Used) != "null") && (maybeAbsent(&v.Size) || maybeAbsent(&v.Used)) {
 		return false
 	}

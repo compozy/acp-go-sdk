@@ -43,6 +43,9 @@ jobs:
       - name: Make tests
         run: mise exec -- make test
 
+      - name: Measure stream and borrowed frame reads
+        run: mise exec -- go test -run '^$' -bench '^BenchmarkConnectionFrameReader$' -benchmem -benchtime=300ms -count=6 .
+
       # The module zip that the Go proxy serves leaves out every folder with a
       # go.mod of its own; a test that reads one fails here.
       - name: Test the module zip

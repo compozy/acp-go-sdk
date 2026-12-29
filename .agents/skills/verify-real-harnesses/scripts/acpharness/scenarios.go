@@ -302,7 +302,9 @@ func (h *harness) collect(t *turn, a *agentConn, sid acp.SessionId, mark, pmark 
 		h.models[m] = true
 	}
 	sort.Strings(t.models)
-	a.client.usage(sid, t.resp.Usage)
+	if t.err == nil {
+		a.client.promptUsage(sid, h.rec.result(a.n, acp.AgentMethodSessionPrompt))
+	}
 	t.perms = a.client.permissionsSince(pmark)
 }
 

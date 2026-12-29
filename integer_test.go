@@ -46,19 +46,16 @@ func TestIntegers_HoldEveryValueOnA32BitTarget(t *testing.T) {
 // Each integer reads the values of the Rust type that its format names (i32,
 // i64, u16, u32, u64) and no other, as the Rust SDK does. The messages are
 // those of a recorded Claude session (claude-g5-1.jsonl of the G2
-// transcripts, lines 10 and 13), as they are and with one integer moved to an
-// end of its format's range. want is what the crate
-// agent-client-protocol-schema 1.18.0 reads, as the rust-diff probe recorded
-// it: the cases named control/integer-* in
-// .agents/skills/verify-schema-bump/roundtrip/testdata/rust/cases.jsonl hold
-// the same values.
+// transcripts, lines 10 and 13), with one integer moved to a range limit.
+// Schema 1.39.1 reports cumulative counts on usage_update. Exercise the
+// same counts there, including lenient fields and the required total.
 func TestIntegers_ReadTheRangeOfTheirFormat(t *testing.T) {
 	t.Parallel()
 	usageUpdate := func(used string) string {
 		return `{"sessionId":"c090a3c6-f962-49ae-bd60-7c52c9c05650","update":{"sessionUpdate":"usage_update","used":` + used + `,"size":1000000}}`
 	}
-	prompt := func(total, more string) string {
-		return `{"stopReason":"end_turn","usage":{"inputTokens":2,"outputTokens":4,"cachedReadTokens":0,"cachedWriteTokens":20116,"totalTokens":` + total + more + `}}`
+	cumulative := func(total, more string) string {
+		return `{"size":1000000,"used":20122,"cumulativeUsage":{"inputTokens":2,"outputTokens":4,"cachedReadTokens":0,"cachedWriteTokens":20116,"totalTokens":` + total + more + `}}`
 	}
 	const rejected = "rejected"
 	tests := []struct {
@@ -77,11 +74,11 @@ func TestIntegers_ReadTheRangeOfTheirFormat(t *testing.T) {
 		{"used -0", usageUpdate("-0"), func() any { return new(SessionNotification) }, rejected},
 		{"used 1.0", usageUpdate("1.0"), func() any { return new(SessionNotification) }, rejected},
 
-		{"recorded prompt usage", prompt("20122", ""), func() any { return new(PromptResponse) }, ""},
-		{"totalTokens 2^64-1", prompt("18446744073709551615", ""), func() any { return new(PromptResponse) }, ""},
-		{"thoughtTokens 2^64-1", prompt("20122", `,"thoughtTokens":18446744073709551615`), func() any { return new(PromptResponse) }, ""},
-		{"thoughtTokens 2^64", prompt("20122", `,"thoughtTokens":18446744073709551616`), func() any { return new(PromptResponse) }, prompt("20122", "")},
-		{"totalTokens 2^64", prompt("18446744073709551616", ""), func() any { return new(PromptResponse) }, `{"stopReason":"end_turn"}`},
+		{"recorded cumulative usage", cumulative("20122", ""), func() any { return new(UsageUpdate) }, ""},
+		{"totalTokens 2^64-1", cumulative("18446744073709551615", ""), func() any { return new(UsageUpdate) }, ""},
+		{"thoughtTokens 2^64-1", cumulative("20122", `,"thoughtTokens":18446744073709551615`), func() any { return new(UsageUpdate) }, ""},
+		{"thoughtTokens 2^64", cumulative("20122", `,"thoughtTokens":18446744073709551616`), func() any { return new(UsageUpdate) }, cumulative("20122", "")},
+		{"totalTokens 2^64", cumulative("18446744073709551616", ""), func() any { return new(UsageUpdate) }, `{"size":1000000,"used":20122}`},
 
 		{"outputByteLimit 2^64-1", `{"sessionId":"s","command":"c","outputByteLimit":18446744073709551615}`, func() any { return new(CreateTerminalRequest) }, ""},
 		{"read line -0", `{"sessionId":"s","path":"/a","line":-0}`, func() any { return new(ReadTextFileRequest) }, rejected},

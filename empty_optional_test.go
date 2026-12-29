@@ -32,7 +32,7 @@ func TestMarshalJSON_EmptyOptionalListOrMapMatchesRust(t *testing.T) {
 		{"newresp-config-invalid", func() any { return new(NewSessionResponse) }, `{"sessionId":"s","configOptions":[{"bogus":true}]}`, `{"sessionId":"s","configOptions":[]}`},
 		{"resumeresp-config-empty", func() any { return new(ResumeSessionResponse) }, `{"configOptions":[]}`, `{"configOptions":[]}`},
 		{"forkresp-config-empty", func() any { return new(UnstableForkSessionResponse) }, `{"sessionId":"s","configOptions":[]}`, `{"sessionId":"s","configOptions":[]}`},
-		{"optsresp-config-empty", func() any { return new(UnstableSessionOptionsResponse) }, `{"configOptions":[]}`, `{"configOptions":[]}`},
+		{"optsresp-config-empty", func() any { return new(SessionOptionsResponse) }, `{"configOptions":[]}`, `{"configOptions":[]}`},
 		{"msps-default-empty", func() any { return new(MultiSelectPropertySchema) }, `{"type":"array","items":{"type":"string","enum":["a"]},"default":[]}`, `{"items":{"type":"string","enum":["a"]},"default":[]}`},
 		{"sps-enum-empty", func() any { return new(StringPropertySchema) }, `{"type":"string","enum":[]}`, `{"enum":[]}`},
 		{"sps-oneof-empty", func() any { return new(StringPropertySchema) }, `{"type":"string","oneOf":[]}`, `{"oneOf":[]}`},
@@ -50,7 +50,7 @@ func TestMarshalJSON_EmptyOptionalListOrMapMatchesRust(t *testing.T) {
 		{"ctrl-setprovider-headers-empty", func() any { return new(UnstableSetProviderRequest) }, `{"providerId":"p","apiType":"anthropic","baseUrl":"u","headers":{}}`, `{"providerId":"p","apiType":"anthropic","baseUrl":"u"}`},
 		{"ctrl-toolcall-content-empty", func() any { return new(ToolCall) }, `{"toolCallId":"t","title":"x","content":[],"locations":[]}`, `{"toolCallId":"t","title":"x"}`},
 		{"ctrl-sessioninfo-dirs-empty", func() any { return new(SessionInfo) }, `{"sessionId":"s","cwd":"/w","additionalDirectories":[]}`, `{"sessionId":"s","cwd":"/w"}`},
-		{"ctrl-authstatus-accounts-empty", func() any { return new(UnstableAuthStatusResponse) }, `{"state":"unauthenticated","accounts":[]}`, `{"state":"unauthenticated"}`},
+		{"ctrl-authstatus-accounts-empty", func() any { return new(AuthStatusResponse) }, `{"state":"unauthenticated","accounts":[]}`, `{"state":"unauthenticated"}`},
 	}
 	for _, tc := range cases {
 		tc := tc

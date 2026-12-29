@@ -167,6 +167,8 @@ func TestErrorCode_UnmarshalJSON_SelectsTheVariantOfTheCode(t *testing.T) {
 		{"-32603", "InternalError", func(c ErrorCode) bool { return c.InternalError != nil }},
 		{"-32000", "AuthenticationRequired", func(c ErrorCode) bool { return c.AuthenticationRequired != nil }},
 		{"-32002", "ResourceNotFound", func(c ErrorCode) bool { return c.ResourceNotFound != nil }},
+		{"-32003", "Other", func(c ErrorCode) bool { return c.Other != nil && *c.Other == -32003 }},
+		{"-32004", "Other", func(c ErrorCode) bool { return c.Other != nil && *c.Other == -32004 }},
 		{"7", "Other", func(c ErrorCode) bool { return c.Other != nil }},
 	}
 	for _, tt := range tests {
@@ -177,6 +179,22 @@ func TestErrorCode_UnmarshalJSON_SelectsTheVariantOfTheCode(t *testing.T) {
 		}
 		if out, err := json.Marshal(code); err != nil || string(out) != tt.in {
 			t.Errorf("%s decodes and encodes to %s (error %v), want it unchanged", tt.in, out, err)
+		}
+	}
+}
+
+func TestUnstableErrorCode_SelectsDraftQuotaCodes(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{"-32003", "-32004"} {
+		var code UnstableErrorCode
+		if err := json.Unmarshal([]byte(input), &code); err != nil {
+			t.Fatal(err)
+		}
+		if input == "-32003" && code.QuotaExceeded == nil || input == "-32004" && code.Overloaded == nil {
+			t.Fatalf("wrong draft variant for %s: %#v", input, code)
+		}
+		if data, err := json.Marshal(code); err != nil || string(data) != input {
+			t.Fatalf("draft error %s encoded as %s, %v", input, data, err)
 		}
 	}
 }

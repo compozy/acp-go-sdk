@@ -106,7 +106,7 @@ func TestUnion_UnmarshalJSON_RejectsARepeatedProperty(t *testing.T) {
 		{"field of the union itself", `{"mode":"form","message":"a","message":"b","sessionId":"s","requestedSchema":{"type":"object","properties":{}}}`, new(CreateElicitationRequest)},
 		{"field of a scope variant", `{"mode":"form","message":"a","sessionId":"s","sessionId":"t","requestedSchema":{"type":"object","properties":{}}}`, new(CreateElicitationRequest)},
 		{"field of a catch-all", `{"action":"custom","_meta":{},"_meta":{}}`, new(CreateElicitationResponse)},
-		{"field of the parent of a catch-all", `{"stopReason":"custom","usage":null,"usage":null}`, new(IdleStateUpdate)},
+		{"field of the parent of a catch-all", `{"stopReason":"custom","_meta":null,"_meta":null}`, new(IdleStateUpdate)},
 	} {
 		if err := json.Unmarshal([]byte(tt.in), tt.into); err == nil {
 			t.Errorf("%s: unmarshal %s gives %+v, want an error", tt.name, tt.in, tt.into)

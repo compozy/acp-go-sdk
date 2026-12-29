@@ -1,7 +1,6 @@
 package acp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -178,7 +177,10 @@ type Connection struct {
 
 	// notificationQueue serializes notification processing to maintain order.
 	// It is bounded to keep memory usage predictable.
-	notificationQueue chan queuedNotification
+	notificationQueue        chan queuedNotification
+	notificationBackpressure bool
+	notificationHighWater    int // guarded by notifyMu
+	notificationWaiting      atomic.Bool
 
 	// rejections holds the replies to requests that the connection does not
 	// hold, for writeRejections, so that receive never writes to the peer.
@@ -209,7 +211,8 @@ func withHooks(h connectionHooks) ConnectionOption {
 }
 
 // NewConnection returns a Connection that writes messages to peerInput and
-// reads them from peerOutput. It starts reading at once and calls handler for
+// reads them from peerOutput. A FrameReader supplies complete lines directly.
+// The connection starts reading at once and calls handler for
 // each request and notification from the peer that fits its limits, except a
 // $/cancel_request notification. The connection handles that one itself, at
 // once: it cancels the ctx of the in-flight request from the peer with that
@@ -218,7 +221,8 @@ func withHooks(h connectionHooks) ConnectionOption {
 // that arrived before the request. MethodHandler lists these rules and their
 // exceptions. opts set the limits on what it holds from the peer: a request
 // over a limit gets a -32603 reply instead of a handler call, and a
-// notification over a limit closes the connection (see ConnectionOption).
+// notification over the byte budget closes the connection.
+// WithNotificationBackpressure can delay the reader when the queue is full.
 //
 // The connection never closes peerInput or peerOutput. A write to a peer that
 // stopped reading blocks, and every later write waits behind it: a handler's
@@ -266,6 +270,8 @@ func NewConnection(handler MethodHandler, peerInput io.Writer, peerOutput io.Rea
 		rejections:          make(chan []byte, maxQueuedRejections),
 		budget:              peerBudget{maxBytes: cfg.byteBudget, maxRequests: cfg.maxInboundRequests},
 		hooks:               cfg.hooks,
+
+		notificationBackpressure: cfg.notificationBackpressure,
 	}
 	c.notifyCond = sync.NewCond(&c.notifyMu)
 	go func() {
@@ -581,17 +587,11 @@ func formatCanonicalJSONRPCNumericID(negative bool, digits string, exp10 int) (s
 }
 
 func (c *Connection) receive() {
-	const (
-		initialBufSize = 1024 * 1024
-		maxBufSize     = 10 * 1024 * 1024
-	)
-
-	scanner := bufio.NewScanner(c.r)
-	buf := make([]byte, 0, initialBufSize)
-	scanner.Buffer(buf, maxBufSize)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
+	reader := newMessageReader(c.r)
+	var readErr error
+	for readErr == nil {
+		var line []byte
+		line, readErr = reader.next()
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
@@ -697,10 +697,14 @@ func (c *Connection) receive() {
 			m := msg
 			c.inboundMessages++
 			c.notifyMu.Lock()
+			if c.notificationBackpressure && len(c.notificationQueue) == cap(c.notificationQueue) {
+				c.waitForNotificationSlot()
+			}
 			c.lastEnqueuedNotificationSeq++
 			seq := c.lastEnqueuedNotificationSeq
 			select {
 			case c.notificationQueue <- queuedNotification{seq: seq, arrival: c.inboundMessages, msg: &m, size: size}:
+				c.notificationHighWater = max(c.notificationHighWater, len(c.notificationQueue))
 				c.notifyMu.Unlock()
 			default:
 				if c.lastEnqueuedNotificationSeq != seq {
@@ -725,8 +729,8 @@ func (c *Connection) receive() {
 	}
 
 	cause := errors.New("peer connection closed")
-	if err := scanner.Err(); err != nil {
-		cause = err
+	if readErr != nil && readErr != io.EOF {
+		cause = readErr
 	}
 	c.shutdownReceive(cause)
 }
@@ -767,6 +771,9 @@ func (c *Connection) shutdownReceive(cause error) {
 // It terminates when notificationQueue is closed (e.g. on disconnect in receive()).
 func (c *Connection) processNotifications() {
 	for queued := range c.notificationQueue {
+		if c.notificationWaiting.Load() {
+			c.wakeNotificationReader()
+		}
 		handlerCtx := context.WithValue(c.inboundCtx, handlingNotificationKey{}, handlingNotification{conn: c, seq: queued.seq, arrival: queued.arrival})
 		c.handleInbound(handlerCtx, queued.msg)
 		c.budget.releaseNotification(queued.size)
@@ -995,20 +1002,15 @@ func (c *Connection) writeLine(line []byte) error {
 // context.WithoutCancel, gets the full wait once the handler has returned.
 func SendRequest[T any](c *Connection, ctx context.Context, method string, params any) (T, error) {
 	var result T
+	if cause := context.Cause(ctx); cause != nil {
+		return result, toReqErr(cause)
+	}
 	sent, err := c.sendRequest(method, params, nil)
 	if err != nil {
 		return result, err
 	}
 	raw, err := sent.wait(ctx)
-	if err != nil {
-		return result, err
-	}
-	if len(raw) > 0 {
-		if err := decodeJSON(raw, &result); err != nil {
-			return result, NewInternalError(map[string]any{"error": err.Error()})
-		}
-	}
-	return result, nil
+	return decodeRequestResult[T](raw, err)
 }
 
 // sentRequest is a request that this side has written to the peer. Its wait

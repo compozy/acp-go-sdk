@@ -6,7 +6,7 @@ package acp
 const ProtocolVersionNumber = 1
 
 // SchemaVersion is the ACP schema release that this SDK's generated code targets.
-const SchemaVersion = "1.34.1"
+const SchemaVersion = "1.39.1"
 
 // Agent method names
 const (
@@ -18,6 +18,7 @@ const (
 	AgentMethodProvidersDisable       = "providers/disable"
 	AgentMethodProvidersList          = "providers/list"
 	AgentMethodProvidersSet           = "providers/set"
+	AgentMethodQuotaStatus            = "quota/status"
 	AgentMethodSessionArchive         = "session/archive"
 	AgentMethodSessionCancel          = "session/cancel"
 	AgentMethodSessionClose           = "session/close"
@@ -44,6 +45,7 @@ const (
 	ClientMethodFsReadTextFile           = "fs/read_text_file"
 	ClientMethodFsWriteTextFile          = "fs/write_text_file"
 	ClientMethodMcpMessage               = "mcp/message"
+	ClientMethodQuotaStatusUpdate        = "quota/status_update"
 	ClientMethodSessionRequestPermission = "session/request_permission"
 	ClientMethodSessionUpdate            = "session/update"
 	ClientMethodTerminalCreate           = "terminal/create"

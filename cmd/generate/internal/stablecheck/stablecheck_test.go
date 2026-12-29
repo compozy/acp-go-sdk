@@ -123,6 +123,11 @@ func schema(change func(defs map[string]*load.Definition)) map[string]*load.Defi
 func TestCompare_AllowsAdditions(t *testing.T) {
 	err := compare(t, schema(nil), schema(func(defs map[string]*load.Definition) {
 		defs["Note"].Properties["lang"] = str()
+		// The first draft patch needs a marshaler. Keep the original
+		// encoding for both required stable fields.
+		defs["Note"].Properties["total"] = &load.Definition{
+			Type: []any{"integer", "null"}, Format: "uint64", Description: "Omitted leaves the total unchanged. Null clears it.",
+		}
 		// Null went to no stable variant.
 		defs["Value"].AnyOf = append(defs["Value"].AnyOf, &load.Definition{Title: "Number", Type: "number"}, &load.Definition{Type: "null"})
 		defs["Hinted"].Properties["mode"].Enum = []any{"ask", "auto", "manual"}

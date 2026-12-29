@@ -181,8 +181,8 @@ func TestClientSideConnection_ReadsALocationLineOutOfRangeAsAbsent(t *testing.T)
 
 // exitCode has x-deserialize-default-on-error too, so a value out of the u32
 // range reads as absent. The agent reads it in the result of
-// terminal/wait_for_exit and terminal/output. usage of a prompt result has the
-// hint as well, so a token count out of the u64 range there drops the usage.
+// terminal/wait_for_exit and terminal/output. A bad cumulative total drops
+// that patch. A bad optional count drops only that count.
 func TestLenientIntegers_UnmarshalJSON_ReadOutOfRangeAsAbsent(t *testing.T) {
 	t.Parallel()
 	const usage = `"inputTokens":1,"outputTokens":1`
@@ -202,9 +202,9 @@ func TestLenientIntegers_UnmarshalJSON_ReadOutOfRangeAsAbsent(t *testing.T) {
 			s := v.(*TerminalOutputResponse).ExitStatus
 			return s != nil && s.ExitCode == nil
 		}},
-		{`{"stopReason":"end_turn","usage":{"totalTokens":-1,` + usage + `}}`, new(PromptResponse), func(v any) bool { return v.(*PromptResponse).Usage == nil }},
-		{`{"stopReason":"end_turn","usage":{"totalTokens":2,"thoughtTokens":-1,` + usage + `}}`, new(PromptResponse), func(v any) bool {
-			u := v.(*PromptResponse).Usage
+		{`{"used":1,"size":2,"cumulativeUsage":{"totalTokens":-1,` + usage + `}}`, new(UsageUpdate), func(v any) bool { return v.(*UsageUpdate).CumulativeUsage.IsUnset() }},
+		{`{"used":1,"size":2,"cumulativeUsage":{"totalTokens":2,"thoughtTokens":-1,` + usage + `}}`, new(UsageUpdate), func(v any) bool {
+			u := v.(*UsageUpdate).CumulativeUsage.Ptr()
 			return u != nil && u.TotalTokens == 2 && u.ThoughtTokens == nil
 		}},
 	}

@@ -34,17 +34,18 @@ type UnstableProxyFromClient struct {
 	// and answers with the result. A handler must send initialize to the successor, as
 	// Successor().Initialize does, before it answers, and must not change protocolVersion.
 	UnstableInitializeProxy func(ctx context.Context, params UnstableInitializeProxyRequest) (UnstableInitializeProxyResponse, error)
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
 	// Request parameters for the 'auth/status' method.
 	//
-	// Queries the agent's current authentication state without changing it.
+	// Asks the Agent for its current authentication status. The request has no
+	// parameters of its own.
 	//
-	// Agents MUST NOT reject it with 'auth_required' ('-32000'), since Clients call it to learn
-	// whether authentication is required.
-	UnstableAuthStatus func(ctx context.Context, params UnstableAuthStatusRequest) (UnstableAuthStatusResponse, error)
+	// Clients MUST NOT call this method unless the Agent advertises the 'auth.status'
+	// capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+	// reject it with '-32000' (Authentication required), because Clients call it to
+	// learn whether authentication is required.
+	//
+	// See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+	AuthStatus func(ctx context.Context, params AuthStatusRequest) (AuthStatusResponse, error)
 	// Request parameters for the authenticate method.
 	//
 	// Specifies which authentication method to use.
@@ -86,6 +87,16 @@ type UnstableProxyFromClient struct {
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
+	// Request parameters for the 'quota/status' method.
+	//
+	// Asks the Agent for a snapshot of every quota pool it knows about for the accounts it
+	// uses. The request names no session, so Clients can send it at any time after
+	// 'initialize'.
+	UnstableQuotaStatus func(ctx context.Context, params UnstableQuotaStatusRequest) (UnstableQuotaStatusResponse, error)
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
 	// Request parameters for archiving a session.
 	//
 	// Only available if the Agent supports the 'sessionCapabilities.archive' capability.
@@ -115,12 +126,15 @@ type UnstableProxyFromClient struct {
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
-	// Request parameters for forking an existing session.
+	// Parameters for [forking a session](https://agentclientprotocol.com/protocol/v1/draft/session-fork)
+	// with an Agent that advertises 'sessionCapabilities.fork'.
 	//
-	// Creates a new session based on the context of an existing one, allowing
-	// operations like generating summaries without affecting the original session's history.
+	// The new session starts with all of the source session's history before the
+	// fork point and nothing after it.
 	//
-	// Only available if the Agent supports the 'session.fork' capability.
+	// Forking leaves the source session and its cursors unchanged. The new
+	// session does not inherit those cursors. If the same 'cursorId' appears
+	// in both sessions, it identifies a separate cursor in each.
 	UnstableForkSession func(ctx context.Context, params UnstableForkSessionRequest) (UnstableForkSessionResponse, error)
 	// Request parameters for listing existing sessions.
 	//
@@ -130,26 +144,24 @@ type UnstableProxyFromClient struct {
 	//
 	// Only available if the Agent supports the 'loadSession' capability.
 	//
-	// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/draft/session-setup#loading-sessions)
+	// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
 	LoadSession func(ctx context.Context, params LoadSessionRequest) (LoadSessionResponse, error)
 	// Request parameters for creating a new session.
 	//
-	// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/draft/session-setup#creating-a-session)
+	// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/session-setup#creating-a-session)
 	NewSession func(ctx context.Context, params NewSessionRequest) (NewSessionResponse, error)
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
 	// Request parameters for 'session/options', which returns the config options a session
-	// would start with, without creating or resuming a session.
+	// would start with, without creating or resuming it.
 	//
 	// Only available if the Agent supports the 'sessionCapabilities.options' capability.
 	//
-	// 'session/options' MUST NOT create or resume a session, send 'session/update'
-	// notifications, add an entry to 'session/list', or change an existing session. Agents
-	// SHOULD NOT connect to MCP servers to answer it. Agents MAY start their runtime to resolve
-	// the options. The rules above still hold for it.
-	UnstableSessionOptions func(ctx context.Context, params UnstableSessionOptionsRequest) (UnstableSessionOptionsResponse, error)
+	// When it answers 'session/options', the Agent MUST NOT create or resume a session, send
+	// 'session/update' notifications, add an entry to 'session/list', or change an existing
+	// session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+	// options, and the same rules apply to that process.
+	//
+	// See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+	SessionOptions func(ctx context.Context, params SessionOptionsRequest) (SessionOptionsResponse, error)
 	// Request parameters for sending a user prompt to the agent.
 	//
 	// Contains the user's message and any additional context.
@@ -167,20 +179,20 @@ type UnstableProxyFromClient struct {
 	SetSessionConfigOption func(ctx context.Context, params SetSessionConfigOptionRequest) (SetSessionConfigOptionResponse, error)
 	// Request parameters for setting a session mode.
 	SetSessionMode func(ctx context.Context, params SetSessionModeRequest) (SetSessionModeResponse, error)
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
 	// Request parameters for setting the title of a session.
 	//
 	// Only available if the Agent supports the 'sessionCapabilities.title' capability.
 	//
-	// The session does not need to be active on the connection. Any session the Agent would
-	// return from 'session/list' can be retitled. A session that does not exist gets '-32002'.
+	// The Agent doesn't require the session to be active on this connection.
+	// If the session does not exist, the
+	// [recommended response](https://agentclientprotocol.com/protocol/v1/error#unknown-sessions)
+	// is '-32002' (Resource not found) with 'data.sessionId' set to 'params.sessionId'.
 	//
-	// The Agent responds only after it has stored the title. After a successful response, the
-	// Agent SHOULD NOT replace the title with one it generates automatically.
-	UnstableSetSessionTitle func(ctx context.Context, params UnstableSetSessionTitleRequest) (UnstableSetSessionTitleResponse, error)
+	// The Agent returns success only after storing the title. It SHOULD NOT
+	// replace the stored title with one it generates.
+	//
+	// See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+	SetSessionTitle func(ctx context.Context, params SetSessionTitleRequest) (SetSessionTitleResponse, error)
 	// **UNSTABLE**
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
@@ -216,16 +228,22 @@ type UnstableProxyFromClient struct {
 //
 // UNSTABLE: proxy chains are not part of the spec yet.
 type UnstableProxyFromSuccessor struct {
-	// **UNSTABLE**
+	// Notification the Agent sends when its authentication status changes.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Each notification has the same fields as an 'auth/status' result. It is a
+	// complete snapshot that replaces the status the Client holds for the
+	// whole connection.
 	//
-	// Notification sent by the agent when its authentication status changes.
+	// Agents that advertise 'auth.status' MAY send 'auth/status_update' at any
+	// time after 'initialize'.
 	//
-	// Carries the same fields as the 'auth/status' response. Agents that advertise the
-	// 'auth.status' capability MAY send it at any time after 'initialize', and SHOULD only
-	// send it when the reported status differs from the last one sent on the connection.
-	UnstableAuthStatusUpdate func(ctx context.Context, params UnstableAuthStatusUpdateNotification) error
+	// After the first snapshot, the Agent SHOULD send an update only if the new
+	// snapshot differs from the previous one. The previous snapshot is the
+	// 'auth/status' result or 'auth/status_update' notification the Agent sent
+	// most recently on the same connection.
+	//
+	// See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication#status-updates)
+	AuthStatusUpdate func(ctx context.Context, params AuthStatusUpdateNotification) error
 	// Notification sent by the agent when a URL-based elicitation is complete.
 	CompleteElicitation func(ctx context.Context, params CompleteElicitationNotification) error
 	// Request from the agent to elicit structured user input.
@@ -247,7 +265,33 @@ type UnstableProxyFromSuccessor struct {
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
 	// Request parameters for 'mcp/message'.
+	//
+	// 'sessionId' and 'toolCallId' name the session and tool call the request was
+	// sent for. Both are optional. The provider can use 'sessionId' to choose
+	// which session the request runs for, and 'toolCallId' to show the request
+	// with the tool call that the Agent reports. Neither field grants
+	// permission to run the request.
+	//
+	// See RFD: [MCP-over-ACP](https://agentclientprotocol.com/rfds/mcp-over-acp#session-and-tool-call-attribution)
 	UnstableMessageMcp func(ctx context.Context, params UnstableMessageMcpRequest) (UnstableMessageMcpResponse, error)
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Notification the Agent sends when its quota data changes.
+	//
+	// Each notification has the same fields as a 'quota/status' result. It is a
+	// complete snapshot that replaces the quota data the Client holds for the
+	// whole connection.
+	//
+	// Agents that advertise 'quota' MAY send 'quota/status_update' at any time
+	// after 'initialize'.
+	//
+	// The Agent SHOULD NOT send 'quota/status_update' if it would repeat the
+	// previous quota snapshot. The previous snapshot is the 'quota/status'
+	// result or 'quota/status_update' notification the Agent sent most recently
+	// on the same connection.
+	UnstableQuotaStatusUpdate func(ctx context.Context, params UnstableQuotaStatusUpdateNotification) error
 	// Request for user permission to execute a tool call.
 	//
 	// Sent when the agent needs authorization before performing a sensitive operation.
@@ -313,12 +357,12 @@ func (c *UnstableProxySideConnection) handle(ctx context.Context, method string,
 	case AgentMethodInitialize:
 		return nil, NewInvalidRequest(map[string]string{"error": "proxies must be initialized with proxy/initialize"})
 	case AgentMethodAuthStatus:
-		if h.UnstableAuthStatus != nil && !notification {
-			var p UnstableAuthStatusRequest
+		if h.AuthStatus != nil && !notification {
+			var p AuthStatusRequest
 			if err := decodeParams(params, &p); err != nil {
 				return c.undecodable(ctx, successorSide, method, params, notification, err)
 			}
-			resp, err := h.UnstableAuthStatus(ctx, p)
+			resp, err := h.AuthStatus(ctx, p)
 			if err != nil {
 				return nil, toReqErr(err)
 			}
@@ -390,6 +434,18 @@ func (c *UnstableProxySideConnection) handle(ctx context.Context, method string,
 				return c.undecodable(ctx, successorSide, method, params, notification, err)
 			}
 			resp, err := h.UnstableSetProvider(ctx, p)
+			if err != nil {
+				return nil, toReqErr(err)
+			}
+			return resp, nil
+		}
+	case AgentMethodQuotaStatus:
+		if h.UnstableQuotaStatus != nil && !notification {
+			var p UnstableQuotaStatusRequest
+			if err := decodeParams(params, &p); err != nil {
+				return c.undecodable(ctx, successorSide, method, params, notification, err)
+			}
+			resp, err := h.UnstableQuotaStatus(ctx, p)
 			if err != nil {
 				return nil, toReqErr(err)
 			}
@@ -491,12 +547,12 @@ func (c *UnstableProxySideConnection) handle(ctx context.Context, method string,
 			return resp, nil
 		}
 	case AgentMethodSessionOptions:
-		if h.UnstableSessionOptions != nil && !notification {
-			var p UnstableSessionOptionsRequest
+		if h.SessionOptions != nil && !notification {
+			var p SessionOptionsRequest
 			if err := decodeParams(params, &p); err != nil {
 				return c.undecodable(ctx, successorSide, method, params, notification, err)
 			}
-			resp, err := h.UnstableSessionOptions(ctx, p)
+			resp, err := h.SessionOptions(ctx, p)
 			if err != nil {
 				return nil, toReqErr(err)
 			}
@@ -551,12 +607,12 @@ func (c *UnstableProxySideConnection) handle(ctx context.Context, method string,
 			return resp, nil
 		}
 	case AgentMethodSessionSetTitle:
-		if h.UnstableSetSessionTitle != nil && !notification {
-			var p UnstableSetSessionTitleRequest
+		if h.SetSessionTitle != nil && !notification {
+			var p SetSessionTitleRequest
 			if err := decodeParams(params, &p); err != nil {
 				return c.undecodable(ctx, successorSide, method, params, notification, err)
 			}
-			resp, err := h.UnstableSetSessionTitle(ctx, p)
+			resp, err := h.SetSessionTitle(ctx, p)
 			if err != nil {
 				return nil, toReqErr(err)
 			}
@@ -596,12 +652,12 @@ func (c *UnstableProxySideConnection) handleFromSuccessor(ctx context.Context, m
 	h := c.handlers.FromSuccessor
 	switch method {
 	case ClientMethodAuthStatusUpdate:
-		if h.UnstableAuthStatusUpdate != nil && notification {
-			var p UnstableAuthStatusUpdateNotification
+		if h.AuthStatusUpdate != nil && notification {
+			var p AuthStatusUpdateNotification
 			if err := decodeParams(params, &p); err != nil {
 				return c.undecodable(ctx, clientSide, method, params, notification, err)
 			}
-			if err := h.UnstableAuthStatusUpdate(ctx, p); err != nil {
+			if err := h.AuthStatusUpdate(ctx, p); err != nil {
 				return nil, toReqErr(err)
 			}
 			return nil, nil
@@ -664,6 +720,17 @@ func (c *UnstableProxySideConnection) handleFromSuccessor(ctx context.Context, m
 				return nil, toReqErr(err)
 			}
 			return resp, nil
+		}
+	case ClientMethodQuotaStatusUpdate:
+		if h.UnstableQuotaStatusUpdate != nil && notification {
+			var p UnstableQuotaStatusUpdateNotification
+			if err := decodeParams(params, &p); err != nil {
+				return c.undecodable(ctx, clientSide, method, params, notification, err)
+			}
+			if err := h.UnstableQuotaStatusUpdate(ctx, p); err != nil {
+				return nil, toReqErr(err)
+			}
+			return nil, nil
 		}
 	case ClientMethodSessionRequestPermission:
 		if h.RequestPermission != nil && !notification {
@@ -752,8 +819,8 @@ func (c *UnstableProxySideConnection) handleFromSuccessor(ctx context.Context, m
 	return c.forward(ctx, clientSide, method, params, notification)
 }
 
-// UnstableAuthStatusUpdate sends auth/status_update to the client.
-func (c *UnstableProxyClient) UnstableAuthStatusUpdate(ctx context.Context, params UnstableAuthStatusUpdateNotification) error {
+// AuthStatusUpdate sends auth/status_update to the client.
+func (c *UnstableProxyClient) AuthStatusUpdate(ctx context.Context, params AuthStatusUpdateNotification) error {
 	return c.p.notify(ctx, clientSide, ClientMethodAuthStatusUpdate, params)
 }
 
@@ -780,6 +847,11 @@ func (c *UnstableProxyClient) WriteTextFile(ctx context.Context, params WriteTex
 // UnstableMessageMcp sends mcp/message to the client.
 func (c *UnstableProxyClient) UnstableMessageMcp(ctx context.Context, params UnstableMessageMcpRequest) (UnstableMessageMcpResponse, error) {
 	return proxyRequest[UnstableMessageMcpResponse](c.p, ctx, clientSide, ClientMethodMcpMessage, params)
+}
+
+// UnstableQuotaStatusUpdate sends quota/status_update to the client.
+func (c *UnstableProxyClient) UnstableQuotaStatusUpdate(ctx context.Context, params UnstableQuotaStatusUpdateNotification) error {
+	return c.p.notify(ctx, clientSide, ClientMethodQuotaStatusUpdate, params)
 }
 
 // RequestPermission sends session/request_permission to the client.
@@ -817,9 +889,9 @@ func (c *UnstableProxyClient) WaitForTerminalExit(ctx context.Context, params Wa
 	return proxyRequest[WaitForTerminalExitResponse](c.p, ctx, clientSide, ClientMethodTerminalWaitForExit, params)
 }
 
-// UnstableAuthStatus sends auth/status to the successor, wrapped in proxy/successor.
-func (s *UnstableProxySuccessor) UnstableAuthStatus(ctx context.Context, params UnstableAuthStatusRequest) (UnstableAuthStatusResponse, error) {
-	return proxyRequest[UnstableAuthStatusResponse](s.p, ctx, successorSide, AgentMethodAuthStatus, params)
+// AuthStatus sends auth/status to the successor, wrapped in proxy/successor.
+func (s *UnstableProxySuccessor) AuthStatus(ctx context.Context, params AuthStatusRequest) (AuthStatusResponse, error) {
+	return proxyRequest[AuthStatusResponse](s.p, ctx, successorSide, AgentMethodAuthStatus, params)
 }
 
 // Authenticate sends authenticate to the successor, wrapped in proxy/successor.
@@ -855,6 +927,11 @@ func (s *UnstableProxySuccessor) UnstableListProviders(ctx context.Context, para
 // UnstableSetProvider sends providers/set to the successor, wrapped in proxy/successor.
 func (s *UnstableProxySuccessor) UnstableSetProvider(ctx context.Context, params UnstableSetProviderRequest) (UnstableSetProviderResponse, error) {
 	return proxyRequest[UnstableSetProviderResponse](s.p, ctx, successorSide, AgentMethodProvidersSet, params)
+}
+
+// UnstableQuotaStatus sends quota/status to the successor, wrapped in proxy/successor.
+func (s *UnstableProxySuccessor) UnstableQuotaStatus(ctx context.Context, params UnstableQuotaStatusRequest) (UnstableQuotaStatusResponse, error) {
+	return proxyRequest[UnstableQuotaStatusResponse](s.p, ctx, successorSide, AgentMethodQuotaStatus, params)
 }
 
 // UnstableArchiveSession sends session/archive to the successor, wrapped in proxy/successor.
@@ -897,9 +974,9 @@ func (s *UnstableProxySuccessor) NewSession(ctx context.Context, params NewSessi
 	return proxyRequest[NewSessionResponse](s.p, ctx, successorSide, AgentMethodSessionNew, params)
 }
 
-// UnstableSessionOptions sends session/options to the successor, wrapped in proxy/successor.
-func (s *UnstableProxySuccessor) UnstableSessionOptions(ctx context.Context, params UnstableSessionOptionsRequest) (UnstableSessionOptionsResponse, error) {
-	return proxyRequest[UnstableSessionOptionsResponse](s.p, ctx, successorSide, AgentMethodSessionOptions, params)
+// SessionOptions sends session/options to the successor, wrapped in proxy/successor.
+func (s *UnstableProxySuccessor) SessionOptions(ctx context.Context, params SessionOptionsRequest) (SessionOptionsResponse, error) {
+	return proxyRequest[SessionOptionsResponse](s.p, ctx, successorSide, AgentMethodSessionOptions, params)
 }
 
 // Prompt sends session/prompt to the successor, wrapped in proxy/successor.
@@ -922,9 +999,9 @@ func (s *UnstableProxySuccessor) SetSessionMode(ctx context.Context, params SetS
 	return proxyRequest[SetSessionModeResponse](s.p, ctx, successorSide, AgentMethodSessionSetMode, params)
 }
 
-// UnstableSetSessionTitle sends session/set_title to the successor, wrapped in proxy/successor.
-func (s *UnstableProxySuccessor) UnstableSetSessionTitle(ctx context.Context, params UnstableSetSessionTitleRequest) (UnstableSetSessionTitleResponse, error) {
-	return proxyRequest[UnstableSetSessionTitleResponse](s.p, ctx, successorSide, AgentMethodSessionSetTitle, params)
+// SetSessionTitle sends session/set_title to the successor, wrapped in proxy/successor.
+func (s *UnstableProxySuccessor) SetSessionTitle(ctx context.Context, params SetSessionTitleRequest) (SetSessionTitleResponse, error) {
+	return proxyRequest[SetSessionTitleResponse](s.p, ctx, successorSide, AgentMethodSessionSetTitle, params)
 }
 
 // UnstableSessionStatus sends session/status to the successor, wrapped in proxy/successor.

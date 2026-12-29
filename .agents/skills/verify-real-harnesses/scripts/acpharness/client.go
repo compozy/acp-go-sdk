@@ -49,7 +49,7 @@ type harnessClient struct {
 	events map[acp.SessionId][]event
 	costs  map[acp.SessionId]float64 // highest cumulative USD cost per session
 	other  map[string]float64        // the same in other currencies, by "CUR session"
-	tokens map[acp.SessionId]acp.Usage
+	tokens map[acp.SessionId]tokenTotals
 	perms  []permission
 	misc   []string // client methods the agent called that this client does not offer, with their scenario
 	// elicit is the word that the client picks in a form elicitation. When
@@ -75,13 +75,13 @@ type elicitation struct {
 }
 
 var (
-	_ acp.Client                         = (*harnessClient)(nil)
-	_ acp.ClientUnstableAuthStatusUpdate = (*harnessClient)(nil)
+	_ acp.Client                 = (*harnessClient)(nil)
+	_ acp.ClientAuthStatusUpdate = (*harnessClient)(nil)
 )
 
 func newHarnessClient(h *harness, conn int) *harnessClient {
 	return &harnessClient{h: h, conn: conn, policy: answerCancel, events: map[acp.SessionId][]event{},
-		costs: map[acp.SessionId]float64{}, other: map[string]float64{}, tokens: map[acp.SessionId]acp.Usage{}}
+		costs: map[acp.SessionId]float64{}, other: map[string]float64{}, tokens: map[acp.SessionId]tokenTotals{}}
 }
 
 func (c *harnessClient) setElicit(word string) {
@@ -129,10 +129,10 @@ func (c *harnessClient) CreateElicitation(_ context.Context, p acp.CreateElicita
 	return resp, nil
 }
 
-// UnstableAuthStatusUpdate takes the agent's sign-in status, which Claude
+// AuthStatusUpdate takes the agent's sign-in status, which Claude
 // Code sends on every session/new, session/load and session/resume. The
 // client shows no sign-in, so it keeps nothing.
-func (c *harnessClient) UnstableAuthStatusUpdate(context.Context, acp.UnstableAuthStatusUpdateNotification) error {
+func (c *harnessClient) AuthStatusUpdate(context.Context, acp.AuthStatusUpdateNotification) error {
 	c.h.rec.handledOne(c.conn)
 	return nil
 }
@@ -284,6 +284,11 @@ func (c *harnessClient) SessionUpdate(_ context.Context, n acp.SessionNotificati
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events[n.SessionId] = append(c.events[n.SessionId], ev)
+	if u.UsageUpdate != nil {
+		if usage, ok := u.UsageUpdate.CumulativeUsage.Value(); ok {
+			c.recordUsageLocked(n.SessionId, &usage)
+		}
+	}
 	if u.UsageUpdate != nil && u.UsageUpdate.Cost != nil {
 		cost := u.UsageUpdate.Cost
 		if strings.EqualFold(cost.Currency, "USD") {
@@ -310,27 +315,43 @@ func (c *harnessClient) decodedToolNames() []toolName {
 	return append([]toolName(nil), c.toolNames...)
 }
 
-// usage records a prompt response's usage. The schema defines its fields
-// as totals across the session's turns, so the highest value counts.
-func (c *harnessClient) usage(sid acp.SessionId, u *acp.Usage) {
-	if u == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// Keep the highest reported session counters across turns and reconnects.
+// A missing input or output count must preserve the previous count.
+type tokenTotals struct {
+	InputTokens, OutputTokens, TotalTokens uint64
+}
+
+func (c *harnessClient) recordUsageLocked(sid acp.SessionId, u *acp.CumulativeUsage) {
 	t := c.tokens[sid]
-	t.InputTokens = max(t.InputTokens, u.InputTokens)
-	t.OutputTokens = max(t.OutputTokens, u.OutputTokens)
+	if u.InputTokens != nil {
+		t.InputTokens = max(t.InputTokens, *u.InputTokens)
+	}
+	if u.OutputTokens != nil {
+		t.OutputTokens = max(t.OutputTokens, *u.OutputTokens)
+	}
 	t.TotalTokens = max(t.TotalTokens, u.TotalTokens)
 	c.tokens[sid] = t
 }
 
-// totals returns the usage of this connection's sessions and its costs in
-// currencies other than USD.
-func (c *harnessClient) totals() (map[acp.SessionId]acp.Usage, map[string]float64) {
+// Older agents report cumulative usage on the prompt response.
+func (c *harnessClient) promptUsage(sid acp.SessionId, raw json.RawMessage) {
+	var response struct {
+		Usage *acp.CumulativeUsage `json:"usage"`
+	}
+	if json.Unmarshal(raw, &response) != nil || response.Usage == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	usage := make(map[acp.SessionId]acp.Usage, len(c.tokens))
+	c.recordUsageLocked(sid, response.Usage)
+}
+
+// totals returns the usage of this connection's sessions and its costs in
+// currencies other than USD.
+func (c *harnessClient) totals() (map[acp.SessionId]tokenTotals, map[string]float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	usage := make(map[acp.SessionId]tokenTotals, len(c.tokens))
 	for sid, t := range c.tokens {
 		usage[sid] = t
 	}

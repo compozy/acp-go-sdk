@@ -271,13 +271,14 @@ var agentResults = map[string]resultType{
 }
 
 var clientResults = map[string]resultType{
-	AgentMethodAuthStatus:             resultOf[UnstableAuthStatusResponse](),
+	AgentMethodAuthStatus:             resultOf[AuthStatusResponse](),
 	AgentMethodAuthenticate:           resultOf[AuthenticateResponse](),
 	AgentMethodInitialize:             resultOf[InitializeResponse](),
 	AgentMethodLogout:                 resultOf[LogoutResponse](),
 	AgentMethodProvidersDisable:       resultOf[UnstableDisableProviderResponse](),
 	AgentMethodProvidersList:          resultOf[UnstableListProvidersResponse](),
 	AgentMethodProvidersSet:           resultOf[UnstableSetProviderResponse](),
+	AgentMethodQuotaStatus:            resultOf[UnstableQuotaStatusResponse](),
 	AgentMethodSessionArchive:         resultOf[UnstableArchiveSessionResponse](),
 	AgentMethodSessionClose:           resultOf[CloseSessionResponse](),
 	AgentMethodSessionDelete:          resultOf[DeleteSessionResponse](),
@@ -285,12 +286,12 @@ var clientResults = map[string]resultType{
 	AgentMethodSessionList:            resultOf[ListSessionsResponse](),
 	AgentMethodSessionLoad:            resultOf[LoadSessionResponse](),
 	AgentMethodSessionNew:             resultOf[NewSessionResponse](),
-	AgentMethodSessionOptions:         resultOf[UnstableSessionOptionsResponse](),
+	AgentMethodSessionOptions:         resultOf[SessionOptionsResponse](),
 	AgentMethodSessionPrompt:          resultOf[PromptResponse](),
 	AgentMethodSessionResume:          resultOf[ResumeSessionResponse](),
 	AgentMethodSessionSetConfigOption: resultOf[SetSessionConfigOptionResponse](),
 	AgentMethodSessionSetMode:         resultOf[SetSessionModeResponse](),
-	AgentMethodSessionSetTitle:        resultOf[UnstableSetSessionTitleResponse](),
+	AgentMethodSessionSetTitle:        resultOf[SetSessionTitleResponse](),
 	AgentMethodSessionStatus:          resultOf[UnstableSessionStatusResponse](),
 	AgentMethodSessionUnarchive:       resultOf[UnstableUnarchiveSessionResponse](),
 }
@@ -644,9 +645,9 @@ func (s *benchAgent) UnstableArchiveSession(_ context.Context, p UnstableArchive
 	return UnstableArchiveSessionResponse{}, nil
 }
 
-func (s *benchAgent) UnstableAuthStatus(_ context.Context, p UnstableAuthStatusRequest) (UnstableAuthStatusResponse, error) {
+func (s *benchAgent) AuthStatus(_ context.Context, p AuthStatusRequest) (AuthStatusResponse, error) {
 	record(&s.recorder, p)
-	return UnstableAuthStatusResponse{}, nil
+	return AuthStatusResponse{}, nil
 }
 
 func (s *benchAgent) UnstableDisableProvider(_ context.Context, p UnstableDisableProviderRequest) (UnstableDisableProviderResponse, error) {
@@ -669,9 +670,14 @@ func (s *benchAgent) UnstableMessageMcp(_ context.Context, p UnstableMessageMcpN
 	return nil
 }
 
-func (s *benchAgent) UnstableSessionOptions(_ context.Context, p UnstableSessionOptionsRequest) (UnstableSessionOptionsResponse, error) {
+func (s *benchAgent) UnstableQuotaStatus(_ context.Context, p UnstableQuotaStatusRequest) (UnstableQuotaStatusResponse, error) {
 	record(&s.recorder, p)
-	return UnstableSessionOptionsResponse{}, nil
+	return UnstableQuotaStatusResponse{}, nil
+}
+
+func (s *benchAgent) SessionOptions(_ context.Context, p SessionOptionsRequest) (SessionOptionsResponse, error) {
+	record(&s.recorder, p)
+	return SessionOptionsResponse{}, nil
 }
 
 func (s *benchAgent) UnstableSessionStatus(_ context.Context, p UnstableSessionStatusRequest) (UnstableSessionStatusResponse, error) {
@@ -684,9 +690,9 @@ func (s *benchAgent) UnstableSetProvider(_ context.Context, p UnstableSetProvide
 	return UnstableSetProviderResponse{}, nil
 }
 
-func (s *benchAgent) UnstableSetSessionTitle(_ context.Context, p UnstableSetSessionTitleRequest) (UnstableSetSessionTitleResponse, error) {
+func (s *benchAgent) SetSessionTitle(_ context.Context, p SetSessionTitleRequest) (SetSessionTitleResponse, error) {
 	record(&s.recorder, p)
-	return UnstableSetSessionTitleResponse{}, nil
+	return SetSessionTitleResponse{}, nil
 }
 
 func (s *benchAgent) UnstableUnarchiveSession(_ context.Context, p UnstableUnarchiveSessionRequest) (UnstableUnarchiveSessionResponse, error) {
@@ -739,7 +745,12 @@ func (s *benchClient) TerminalOutput(_ context.Context, p TerminalOutputRequest)
 	return TerminalOutputResponse{}, nil
 }
 
-func (s *benchClient) UnstableAuthStatusUpdate(_ context.Context, p UnstableAuthStatusUpdateNotification) error {
+func (s *benchClient) AuthStatusUpdate(_ context.Context, p AuthStatusUpdateNotification) error {
+	record(&s.recorder, p)
+	return nil
+}
+
+func (s *benchClient) UnstableQuotaStatusUpdate(_ context.Context, p UnstableQuotaStatusUpdateNotification) error {
 	record(&s.recorder, p)
 	return nil
 }

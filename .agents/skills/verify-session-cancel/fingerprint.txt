@@ -5,13 +5,16 @@ adbd7e72f96941a3a24be4208efd4751d5772745bfc8b43a85777055522d7f8f  agent.go|func 
 85ba1ceb0a7349763c030d155eab1800cce9489d213714d446be275908feb08f  agent_gen.go|	case AgentMethodSessionCancel:
 4c1c05136ce1b6e1ca98ce4f00ad00e45f9f6da87951f099ee4598b91a949858  agent_gen.go|	case AgentMethodSessionPrompt:
 1b684a9aaa24bfd6d5d3245f06030e6ed5dd37b474804d9ef31b52c1cc890a13  extensions.go|func (a *AgentSideConnection) handleWithExtensions(
-45fcde3482116e83f0f8f1000a67ad95f68ceccb91743d5e98746fdff2f7835b  connection.go|func NewConnection(
+9b2323cda6088d3a4ab27e28f988e313d04406b522f3d7702adbd9ca947e2270  connection.go|func NewConnection(
 edb3eeb64a845734dc70d72f8447b16ffb70ec435787dba498a715d5a4008a45  connection.go|func (c *Connection) notificationSeq(
 ffa1b899dba9ef6c4f71ba020c7bf0c80f4fc275039f6e0260024f6c0922bd4b  connection.go|func (c *Connection) messageArrival(
-9e9c66de1c903c8cc732a98adc6d22a4dbc41c5899a015b0e1bf637ec48f997b  connection.go|func (c *Connection) receive(
-c640f2ee2a9a2b436d655c77b70f0259e3b3601e3eb7dc4480ac56f115b2443d  connection.go|func (c *Connection) processNotifications(
+e1057528eba13d4fe89720035cc07c80977cdcd904fea075d453394d7c508719  connection.go|func (c *Connection) receive(
+65310372a7584756e49dfcac3345820c55e600504663946a7410f175c0a0ff06  connection_backpressure.go|func (c *Connection) waitForNotificationSlot(
+49def4d7e7e2ea5289e81bb27c4a7976539b834c024a92e574b6fc161d591cf2  connection_backpressure.go|func (c *Connection) wakeNotificationReader(
+39db3fae1ce30ec57d286e44c89aaf3eec476d300250e2ccbe631737e5711e7c  connection_async.go|func SendRequestAsync[T any](c *Connection,
+441f02c6ebe6c70bb2fec13d0db6148c91cf8644714464585f7de06fd939d4f7  connection.go|func (c *Connection) processNotifications(
 719c5469f4f88e37f854713b52465add02dee2c246a0ba8932f3ae672730d93e  connection.go|func (c *Connection) handleInbound(
-bbff422e2d398570de056dd4f183df78675c370e530e5e534a5194df0bfa5c1c  connection.go|func SendRequest[T any](c *Connection,
+29e323926c8e91bd597d90c3e238130b81463d69b7c1b7344e58626f02ddd2e5  connection.go|func SendRequest[T any](c *Connection,
 89eec2e3bd7ffcafedd0bcb6d8f1fef895add39f3342df64373b76eb1641cb9a  connection.go|func (c *Connection) SendRequestNoResult(
 e7b168edfdd67c082d134dc316a4cc96f9eabc630fc2e294aa77afd7a52ea8b9  connection.go|func (r *sentRequest) wait(
 cc45ec3aebaa52baeccf5fe70bfe2fb98d5c82a94b1dfc98b228851513c9884e  connection.go|func (c *Connection) handleResponse(

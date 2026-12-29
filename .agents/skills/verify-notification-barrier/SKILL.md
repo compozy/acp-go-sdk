@@ -89,6 +89,16 @@ Do this after every change to covered code, on purpose or not, and always after 
 
 ## Model to code
 
+`SendRequestAsync` writes before it returns. Its goroutine calls `sent.wait(ctx)` before it publishes the result.
+The model tracks result delivery. It permits a scheduling delay between the write and the wait.
+An already canceled call that exits before submission creates no request.
+
+The reader can wait for a queue slot before it increments `lastEnqueuedNotificationSeq`.
+Only that reader assigns arrival numbers. No later message can pass the waiting notification.
+The worker can dequeue during this interval. The peer wait or timer can end the wait with a full queue.
+The model permits these delays before the receive action. It abstracts the timer and wake mechanism.
+`TestConnectionBudget_Backpressure` covers the actual queue and the peer wait.
+
 Each row names the function and quotes the code, never a line number: `check.sh` finds each line by its text, so an edit elsewhere in `connection.go` leaves this table true. `make check` fails on a line-number citation here (`scripts/check-code-citations`).
 
 | Model action | Code in `connection.go` |
@@ -97,15 +107,15 @@ Each row names the function and quotes the code, never a line number: `check.sh`
 | `RecvNotification` | `receive`: `lastEnqueuedNotificationSeq++` and the non-blocking send under `notifyMu`. On a full queue: rollback, then `shutdownReceive(errNotificationQueueOverflow)`. A notification that does not fit the byte budget closes the connection before it is numbered: the overflow branch without the bump and the rollback, so the model's overflow covers it. |
 | `RecvResponse` | `handleResponse`: take `c.pending[idStr]` under `c.mu`, number the response and call its `arrived` func when set (the proxy's hook, which takes only the proxy's own lock), read the watermark under `notifyMu`. |
 | `RecvDeliver` | `handleResponse`: `pr.ch <- responseEnvelope{...}`. |
-| `RecvEOF` | `receive`: `scanner.Scan()` ends. |
+| `RecvEOF` | In `receive`, `reader.next()` returns a terminal error. The reader processes any final frame first. |
 | `ShutdownCancel` | `shutdownReceive`: `c.cancel(cause)`. |
 | `ShutdownClose` | `shutdownReceive`: close the queue (and the rejection queue, which only `writeRejections` reads), read `finalEnqueuedSeq`, start the drain goroutine. One action, because only `receive` writes `lastEnqueuedNotificationSeq`. |
 | `WorkerDequeue`, `WorkerExit` | `processNotifications`: `for queued := range c.notificationQueue`. |
 | `PlainHandlerReturns`, `SlowHandlerReturns`, `NestedHandlerCalls`, `NestedHandlerReturns` | `processNotifications`: `c.handleInbound(handlerCtx, queued.msg)` runs the user's handler. `handlerCtx` is `c.inboundCtx` with a `handlingNotification` value that names this connection and `queued.seq`. Plain handlers return promptly (fair). Slow handlers return after any time (no fairness). A nested handler calls `SendRequest` on this goroutine with `handlerCtx`. Then `c.budget.releaseNotification(queued.size)` frees the notification's bytes, which no barrier state reads. |
 | `WorkerComplete` | `processNotifications`: `completedNotificationSeq = queued.seq` and `Broadcast` under `notifyMu`. |
-| `AppCalls` | `SendRequest` and `SendRequestNoResult` call `sendRequest`: register `c.pending[idKey]`. The app decides when, so no fairness. A proxy can run its own code between `sendRequest` and `sentRequest.wait`. The model already lets any step run between `SendsRequest` and `StartsPeerWait`, and that code touches no barrier state. |
+| `AppCalls` | `SendRequest`, `SendRequestAsync` and `SendRequestNoResult` call `sendRequest`: register `c.pending[idKey]`. The app decides when, so no fairness. A proxy can run its own code between `sendRequest` and `sentRequest.wait`. The model already lets any step run between `SendsRequest` and `StartsPeerWait`, and that code touches no barrier state. |
 | `SendsRequest` | `sendRequest`: `c.sendMessage(msg)`. |
-| `StartsPeerWait` | `sentRequest.wait`, where `SendRequest` and `SendRequestNoResult` wait: `startPeerWait(ctx)`. For the ctx of this connection's running handler (`notificationSeq`, which `startPeerWait` calls), `c.peerWaits[seq]++` and `Broadcast` under `notifyMu`. Only the nested request has such a ctx, so app callers and `InCall` skip this step. |
+| `StartsPeerWait` | `sentRequest.wait`, where all three request helpers wait: `startPeerWait(ctx)`. For the ctx of this connection's running handler (`notificationSeq`, which `startPeerWait` calls), `c.peerWaits[seq]++` and `Broadcast` under `notifyMu`. Only the nested request has such a ctx, so app callers and `InCall` skip this step. |
 | `EndsPeerWait` | `sentRequest.wait`: `donePeerWait()` after `waitForResponse` returns, which decrements `c.peerWaits[seq]` under `notifyMu`. A request that recorded nothing gets a no-op func. |
 | `GetsResponse`, `SeesCtxDone`, `CtxBranchChecksDone`, `SeesDisconnect`, `CleansUp` | `waitForResponse`. `CleansUp` is `cleanupPending`. The disconnect checks read `c.Done()`. |
 | `EntersBarrier` | `waitNotifications`. `waitNotificationsUpTo` (called in `sentRequest.wait`) calls it with `stopAtPeerWait` true for the ctx of a running handler of a request from the peer (`runningRequestHandler`, `InCall`) and false for any other ctx. When the handler has returned by the end of that wait, it waits again with false. `InCall`'s handler waits for `InCall`, so the model leaves out that second wait. `waitInboundBarrier` calls it with true. `WaitsForBarrier` decides whether a `SendRequest` caller waits. A request from the peer always reaches this step, and `InboundWaits` sets its target. Return for target 0, else lock, cap the target at `h.seq-1` for the ctx of this connection's running handler (`CappedTarget`), and start the ctx waker. |
@@ -138,7 +148,7 @@ Each fact sets one model constant. The last column is the result of setting the 
 
 | Fact | Code at the sync commit | Broken value makes this fail |
 | --- | --- | --- |
-| `WaitsForBarrier` | `sentRequest.wait`, where `SendRequest` and `SendRequestNoResult` wait, calls `waitNotificationsUpTo(ctx, resp.notificationWatermark)`, which calls `waitNotifications(ctx, target, ...)` | `BarrierHolds` in barrier.cfg (the bug of #5) |
+| `WaitsForBarrier` | `sentRequest.wait`, where all three request helpers wait, calls `waitNotificationsUpTo(ctx, resp.notificationWatermark)`, which calls `waitNotifications(ctx, target, ...)` | `BarrierHolds` in barrier.cfg (the bug of #5) |
 | `WatermarkSource` | `handleResponse`: `watermark := c.lastEnqueuedNotificationSeq` | `BarrierHolds` in barrier.cfg (with `completedNotificationSeq`) |
 | `CompletesAfterHandler` | `processNotifications`: `handleInbound` before `completedNotificationSeq = queued.seq` | `InboundCtxOutlivesDrain` in barrier.cfg |
 | `WorkerBroadcasts` | `processNotifications`: `Broadcast` after the count | `ResponseReturnsCaller` in barrier.cfg |
@@ -198,5 +208,7 @@ Not covered: a goroutine other than the handler that makes a request with a runn
 - File: `connection.go`.
 - Functions: `NewConnection`, `receive`, `cancelRequestParams`, `handleCancelRequest`, `shutdownReceive`, `processNotifications`, `handleResponse`, `SendRequest`, `SendRequestNoResult`, `sendRequest`, `sentRequest.wait`, `waitForResponse`, `waitNotificationsUpTo`, `waitNotifications`, `waitInboundBarrier`, `startPeerWait`, `waitForNotificationDrain`, and the helpers that the model relies on: `notificationSeq`, `runningRequestHandler`, `handleInbound`, `sendInboundRequestError`, `queueRejection`, `cleanupPending` and `Done`.
 - Constants: `defaultMaxQueuedNotifications` (`limits.go`, the default queue capacity that `QueueCap` bounds), `maxQueuedRejections` (`limits.go`, the capacity of the rejection queue) and `notificationQueueDrainTimeout` (`connection.go`).
+- `connection_async.go` contains `SendRequestAsync`.
+- `connection_backpressure.go` contains `waitForNotificationSlot` and `wakeNotificationReader`.
 - Sync commit: the last commit that changed `fingerprint.txt`, which `git log -1 --format=%H -- .agents/skills/verify-notification-barrier/fingerprint.txt` prints. The model was last confirmed to describe these functions at that commit. A squash merge keeps the rule true, because the merged commit changes `fingerprint.txt` too.
-- To see what changed since then: `git diff "$(git log -1 --format=%H -- .agents/skills/verify-notification-barrier/fingerprint.txt)" -- connection.go`. `check.sh` exit 3 names the changed functions and constants.
+- To see what changed since then: `git diff "$(git log -1 --format=%H -- .agents/skills/verify-notification-barrier/fingerprint.txt)" -- connection.go connection_async.go connection_backpressure.go`. `check.sh` exit 3 names the changed functions and constants.

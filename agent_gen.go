@@ -10,18 +10,18 @@ import (
 func (a *AgentSideConnection) handle(ctx context.Context, method string, params json.RawMessage) (any, *RequestError) {
 	switch method {
 	case AgentMethodAuthStatus:
-		var p UnstableAuthStatusRequest
+		var p AuthStatusRequest
 		if err := decodeJSON(params, &p); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
 		if err := p.Validate(); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
-		impl, ok := a.agent.(AgentUnstableAuthStatus)
+		impl, ok := a.agent.(AgentAuthStatus)
 		if !ok {
 			return nil, NewMethodNotFound(method)
 		}
-		resp, err := impl.UnstableAuthStatus(ctx, p)
+		resp, err := impl.AuthStatus(ctx, p)
 		if err != nil {
 			return nil, toReqErr(err)
 		}
@@ -128,6 +128,23 @@ func (a *AgentSideConnection) handle(ctx context.Context, method string, params 
 			return nil, NewMethodNotFound(method)
 		}
 		resp, err := impl.UnstableSetProvider(ctx, p)
+		if err != nil {
+			return nil, toReqErr(err)
+		}
+		return resp, nil
+	case AgentMethodQuotaStatus:
+		var p UnstableQuotaStatusRequest
+		if err := decodeJSON(params, &p); err != nil {
+			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
+		}
+		if err := p.Validate(); err != nil {
+			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
+		}
+		impl, ok := a.agent.(AgentUnstableQuotaStatus)
+		if !ok {
+			return nil, NewMethodNotFound(method)
+		}
+		resp, err := impl.UnstableQuotaStatus(ctx, p)
 		if err != nil {
 			return nil, toReqErr(err)
 		}
@@ -249,18 +266,18 @@ func (a *AgentSideConnection) handle(ctx context.Context, method string, params 
 		}
 		return resp, nil
 	case AgentMethodSessionOptions:
-		var p UnstableSessionOptionsRequest
+		var p SessionOptionsRequest
 		if err := decodeJSON(params, &p); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
 		if err := p.Validate(); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
-		impl, ok := a.agent.(AgentUnstableSessionOptions)
+		impl, ok := a.agent.(AgentSessionOptions)
 		if !ok {
 			return nil, NewMethodNotFound(method)
 		}
-		resp, err := impl.UnstableSessionOptions(ctx, p)
+		resp, err := impl.SessionOptions(ctx, p)
 		if err != nil {
 			return nil, toReqErr(err)
 		}
@@ -323,18 +340,18 @@ func (a *AgentSideConnection) handle(ctx context.Context, method string, params 
 		}
 		return resp, nil
 	case AgentMethodSessionSetTitle:
-		var p UnstableSetSessionTitleRequest
+		var p SetSessionTitleRequest
 		if err := decodeJSON(params, &p); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
 		if err := p.Validate(); err != nil {
 			return nil, NewInvalidParams(map[string]any{"error": err.Error()})
 		}
-		impl, ok := a.agent.(AgentUnstableSetSessionTitle)
+		impl, ok := a.agent.(AgentSetSessionTitle)
 		if !ok {
 			return nil, NewMethodNotFound(method)
 		}
-		resp, err := impl.UnstableSetSessionTitle(ctx, p)
+		resp, err := impl.SetSessionTitle(ctx, p)
 		if err != nil {
 			return nil, toReqErr(err)
 		}
@@ -377,7 +394,7 @@ func (a *AgentSideConnection) handle(ctx context.Context, method string, params 
 		return nil, NewMethodNotFound(method)
 	}
 }
-func (c *AgentSideConnection) UnstableAuthStatusUpdate(ctx context.Context, params UnstableAuthStatusUpdateNotification) error {
+func (c *AgentSideConnection) AuthStatusUpdate(ctx context.Context, params AuthStatusUpdateNotification) error {
 	return c.conn.SendNotification(ctx, ClientMethodAuthStatusUpdate, params)
 }
 func (c *AgentSideConnection) CompleteElicitation(ctx context.Context, params CompleteElicitationNotification) error {
@@ -398,6 +415,9 @@ func (c *AgentSideConnection) WriteTextFile(ctx context.Context, params WriteTex
 func (c *AgentSideConnection) UnstableMessageMcp(ctx context.Context, params UnstableMessageMcpRequest) (UnstableMessageMcpResponse, error) {
 	resp, err := SendRequest[UnstableMessageMcpResponse](c.conn, ctx, ClientMethodMcpMessage, params)
 	return resp, err
+}
+func (c *AgentSideConnection) UnstableQuotaStatusUpdate(ctx context.Context, params UnstableQuotaStatusUpdateNotification) error {
+	return c.conn.SendNotification(ctx, ClientMethodQuotaStatusUpdate, params)
 }
 func (c *AgentSideConnection) RequestPermission(ctx context.Context, params RequestPermissionRequest) (RequestPermissionResponse, error) {
 	resp, err := SendRequest[RequestPermissionResponse](c.conn, ctx, ClientMethodSessionRequestPermission, params)

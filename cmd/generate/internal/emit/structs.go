@@ -350,7 +350,20 @@ func (b *typesBuilder) emitStruct(name string, fields []ir.Field, nestedTypeName
 				// when the field is unset or nil.
 				var shadow []Code
 				values := Dict{}
+				// If only draft additions need pointers, embed the original
+				// fields. This leaves the stable JSON encoding unchanged.
+				draftOnly := !open && !slices.ContainsFunc(plans, func(p fieldPlan) bool {
+					return p.hasFallback() || p.encodesPointer() && !strings.HasPrefix(p.field.Def.Description, "**UNSTABLE**")
+				})
+				if draftOnly {
+					g.Type().Id("base").Id("Alias")
+					shadow = append(shadow, Id("base"))
+					values[Id("base")] = Id("base").Call(Id("a"))
+				}
 				for _, p := range plans {
+					if draftOnly && !p.encodesPointer() {
+						continue
+					}
 					shadow = append(shadow, fieldDecl(p, nestedTypeNames, true))
 					value := Id("a").Dot(p.field.Name)
 					switch {

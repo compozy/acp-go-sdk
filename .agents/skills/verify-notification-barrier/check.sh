@@ -40,6 +40,9 @@ DEEP_CONFIGS=(deep-two-callers.cfg deep-peer-wait.cfg)
 COVERED=(
 	"func NewConnection("
 	"func (c *Connection) receive("
+	"func (c *Connection) waitForNotificationSlot("
+	"func (c *Connection) wakeNotificationReader("
+	"func SendRequestAsync[T any](c *Connection,"
 	"func (c *Connection) cancelRequestParams("
 	"func (c *Connection) handleCancelRequest("
 	"func (c *Connection) shutdownReceive("
@@ -84,7 +87,7 @@ drift() {
 # body SIGNATURE: print a top-level Go func from its signature line to its
 # closing brace (gofmt puts it alone in column 1).
 body() {
-	SIG="$1" awk 'index($0, ENVIRON["SIG"]) == 1 { on = 1 } on { print } on && /^}$/ { exit }' "$SRC"
+	SIG="$1" awk 'index($0, ENVIRON["SIG"]) == 1 { on = 1 } on { print } on && /^}$/ { exit }' "$SRC" "$REPO/connection_async.go" "$REPO/connection_backpressure.go"
 }
 
 need_body() {
@@ -167,6 +170,8 @@ B_shut=$(need_body "func (c *Connection) shutdownReceive(")
 B_proc=$(need_body "func (c *Connection) processNotifications(")
 B_resp=$(need_body "func (c *Connection) handleResponse(")
 B_send=$(need_body "func SendRequest[T any](c *Connection,")
+B_async=$(need_body "func SendRequestAsync[T any](c *Connection,")
+B_slot=$(need_body "func (c *Connection) waitForNotificationSlot(")
 B_sendnr=$(need_body "func (c *Connection) SendRequestNoResult(")
 B_sent=$(need_body "func (r *sentRequest) wait(")
 B_upto=$(need_body "func (c *Connection) waitNotificationsUpTo(")
@@ -218,6 +223,12 @@ l_watermark=$(line_of "$B_recv" "watermark := c.lastEnqueuedNotificationSeq")
 l_hold_note=$(line_of "$B_recv" "if !c.budget.holdNotification(size) {")
 l_budget_close=$(line_of "$B_recv" "c.shutdownReceive(errByteBudgetExceeded)")
 l_number=$(line_of "$B_recv" "c.lastEnqueuedNotificationSeq++")
+l_slot=$(line_of "$B_recv" "c.waitForNotificationSlot()")
+{ [ -n "$l_slot" ] && [ -n "$l_number" ] && [ "$l_slot" -lt "$l_number" ] &&
+	has "$B_slot" "time.AfterFunc(notificationQueueDrainTimeout," &&
+	has "$B_slot" "expired = true" && has "$B_slot" "c.notifyCond.Broadcast()" &&
+	has "$B_slot" "for !expired && len(c.notificationQueue) == cap(c.notificationQueue) && c.peerWaits[c.completedNotificationSeq+1] == 0 {"; } ||
+	drift "the queue wait must end before RecvNotification and cannot depend on peer progress"
 { [ -n "$l_hold_req" ] && [ -n "$l_reject" ] && [ -n "$l_reject_close" ] && [ -n "$l_watermark" ] &&
 	[ "$l_hold_req" -lt "$l_reject" ] && [ "$l_reject" -lt "$l_reject_close" ] &&
 	[ "$l_reject_close" -lt "$l_watermark" ]; } ||
@@ -250,11 +261,14 @@ barrier_fact() {
 		echo FALSE
 	fi
 }
-# SendRequest and SendRequestNoResult write the request with sendRequest and
+# All three request helpers write the request with sendRequest and
 # then wait in sentRequest.wait, so the facts of their wait come from wait.
-for fn in SendRequest SendRequestNoResult; do
-	b=$B_send
-	[ "$fn" = SendRequest ] || b=$B_sendnr
+for fn in SendRequest SendRequestNoResult SendRequestAsync; do
+	case "$fn" in
+	SendRequest) b=$B_send ;;
+	SendRequestAsync) b=$B_async ;;
+	SendRequestNoResult) b=$B_sendnr ;;
+	esac
 	l_sreq=$(line_of "$b" "sent, err := c.sendRequest(method, params, nil)")
 	l_swait=$(line_of "$b" "sent.wait(ctx)")
 	{ [ -n "$l_sreq" ] && [ -n "$l_swait" ] && [ "$l_sreq" -lt "$l_swait" ]; } ||

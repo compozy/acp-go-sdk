@@ -19,21 +19,18 @@ type AgentAuthCapabilities struct {
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Whether the agent supports the logout method.
 	//
 	// Optional. Omitted or 'null' both mean the agent does not advertise support.
 	// Supplying '{}' means the agent supports the logout method.
 	Logout *LogoutCapabilities `json:"logout,omitempty"`
-	// **UNSTABLE**
+	// Whether the Agent supports the 'auth/status' method.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
-	// Whether the agent supports the 'auth/status' method.
-	//
-	// Optional. Omitted or 'null' both mean the agent does not advertise support.
-	// Supplying '{}' means the agent supports the 'auth/status' method.
+	// Optional. Omitted and 'null' are equivalent and mean the Agent does not advertise support.
+	// Supplying '{}' means the Agent supports the 'auth/status' method and can send
+	// 'auth/status_update' notifications.
 	Status *AuthStatusCapabilities `json:"status,omitempty"`
 }
 
@@ -99,6 +96,16 @@ type AgentCapabilities struct {
 	// Optional. Omitted or 'null' both mean the agent does not advertise support.
 	// Supplying '{}' means the agent supports provider configuration methods.
 	Providers *ProvidersCapabilities `json:"providers,omitempty"`
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Quota capabilities supported by the Agent.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent does not advertise support.
+	// Supplying '{}' means the Agent supports the 'quota/status' method and can send
+	// 'quota/status_update' notifications.
+	Quota *QuotaCapabilities `json:"quota,omitempty"`
 	// Session lifecycle and prompt capabilities advertised by the agent.
 	//
 	// Defaults to {} if unset.
@@ -125,13 +132,14 @@ func (v *AgentCapabilities) UnmarshalJSON(b []byte) error {
 		McpCapabilities     json.RawMessage `json:"mcpCapabilities"`
 		PromptCapabilities  json.RawMessage `json:"promptCapabilities"`
 		Providers           json.RawMessage `json:"providers"`
+		Quota               json.RawMessage `json:"quota"`
 		SessionCapabilities json.RawMessage `json:"sessionCapabilities"`
 	}
 	raw := AgentCapabilities{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "auth", "loadSession", "mcpCapabilities", "promptCapabilities", "providers", "sessionCapabilities"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "auth", "loadSession", "mcpCapabilities", "promptCapabilities", "providers", "quota", "sessionCapabilities"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
@@ -148,6 +156,7 @@ func (v *AgentCapabilities) UnmarshalJSON(b []byte) error {
 		setDefault(&v.PromptCapabilities, "{\"audio\":false,\"embeddedContext\":false,\"image\":false}")
 	}
 	decodeLenient(raw.Providers, &v.Providers)
+	decodeLenient(raw.Quota, &v.Quota)
 	if !decodeLenient(raw.SessionCapabilities, &v.SessionCapabilities) {
 		setDefault(&v.SessionCapabilities, "{}")
 	}
@@ -561,6 +570,88 @@ func (v *AudioContent) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// An account or credential the Agent has configured, such as a signed-in user
+// account or an API key.
+//
+// All fields are for display only. Agents MUST NOT put secrets in any field.
+// Clients MUST NOT use the fields as stable account identifiers.
+// Clients SHOULD NOT log 'name', 'email', or 'organization', or send them
+// elsewhere, such as to telemetry.
+//
+// See protocol docs: [Accounts](https://agentclientprotocol.com/protocol/v1/authentication#accounts)
+type AuthAccount struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// Whether the Agent currently uses this account by default.
+	//
+	// Several accounts can be active, for example one per provider.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent does not say whether it uses this account.
+	Active *bool `json:"active,omitempty"`
+	// Short description shown with the label, such as the credential source
+	// 'API key helper'. Agents MUST NOT put credentials in this field.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no description is reported.
+	Description *string `json:"description,omitempty"`
+	// Email address of the user.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no email is reported.
+	Email *string `json:"email,omitempty"`
+	// Human-readable name for the account, for example 'Claude Max',
+	// 'OpenAI API key', or 'Vertex AI'. Clients can show it on its own.
+	Label string `json:"label"`
+	// Display name of the user, such as a username or full name.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no name is reported.
+	Name *string `json:"name,omitempty"`
+	// Display name of the organization, team, or workspace the account is using.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no organization is reported.
+	Organization *string `json:"organization,omitempty"`
+}
+
+func (v *AuthAccount) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh AuthAccount
+	v.Label = fresh.Label
+	type plain AuthAccount
+	type AuthAccount struct {
+		*plain
+		Meta         json.RawMessage `json:"_meta"`
+		Active       json.RawMessage `json:"active"`
+		Description  json.RawMessage `json:"description"`
+		Email        json.RawMessage `json:"email"`
+		Name         json.RawMessage `json:"name"`
+		Organization json.RawMessage `json:"organization"`
+	}
+	raw := AuthAccount{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "active", "description", "email", "label", "name", "organization"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenient(raw.Active, &v.Active)
+	decodeLenient(raw.Description, &v.Description)
+	decodeLenient(raw.Email, &v.Email)
+	decodeLenient(raw.Name, &v.Name)
+	decodeLenient(raw.Organization, &v.Organization)
+	if maybeAbsent(&v.Label) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Label, "label", false); err != nil {
+			return propertyError(err, "AuthAccount", "label")
+		}
+	}
+	return nil
+}
+
 // Authentication capabilities supported by the client.
 //
 // Advertised during initialization to inform the agent which authentication
@@ -957,19 +1048,37 @@ func (v *AuthMethodTerminal) Validate() error {
 	return nil
 }
 
-// **UNSTABLE**
+// The Agent's authentication state.
 //
-// This capability is not part of the spec yet, and may be removed or changed at any point.
+// It says whether the user needs to sign in before the Agent can start a session.
 //
-// Auth status capabilities supported by the agent.
+// See protocol docs: [States](https://agentclientprotocol.com/protocol/v1/authentication#states)
+type AuthState string
+
+const (
+	// Credentials are configured. This does not guarantee that they are valid.
+	AuthStateAuthenticated AuthState = "authenticated"
+	// The user needs to sign in. This includes credentials that are missing,
+	// expired, or known to be invalid.
+	AuthStateUnauthenticated AuthState = "unauthenticated"
+	// No authentication is needed, for example because the Agent uses a local model.
+	AuthStateNotRequired AuthState = "not_required"
+	// The Agent cannot currently determine the state.
+	AuthStateUnknown AuthState = "unknown"
+)
+
+// Authentication status capabilities supported by the Agent.
 //
-// Supplying '{}' means the agent supports the 'auth/status' method.
+// Supplying '{}' means the Agent supports the 'auth/status' method and can send
+// 'auth/status_update' notifications.
+//
+// See protocol docs: [Authentication status](https://agentclientprotocol.com/protocol/v1/authentication#authentication-status)
 type AuthStatusCapabilities struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 }
 
@@ -990,6 +1099,184 @@ func (v *AuthStatusCapabilities) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
+	return nil
+}
+
+// Request parameters for the 'auth/status' method.
+//
+// Asks the Agent for its current authentication status. The request has no
+// parameters of its own.
+//
+// Clients MUST NOT call this method unless the Agent advertises the 'auth.status'
+// capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+// reject it with '-32000' (Authentication required), because Clients call it to
+// learn whether authentication is required.
+//
+// See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+type AuthStatusRequest struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+}
+
+func (v *AuthStatusRequest) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	type plain AuthStatusRequest
+	type AuthStatusRequest struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := AuthStatusRequest{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	return nil
+}
+
+func (v *AuthStatusRequest) Validate() error {
+	return nil
+}
+
+// Response to the 'auth/status' method.
+//
+// Reports whether the user needs to sign in and which accounts the Agent uses.
+//
+// See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+type AuthStatusResponse struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The accounts and credentials the Agent has configured, for display only.
+	//
+	// Optional. Omitted and empty are equivalent and mean no accounts are reported.
+	// Agents that hold several accounts or credentials SHOULD list each of them and
+	// mark the ones in use with 'active'.
+	Accounts []AuthAccount `json:"accounts,omitempty"`
+	// Whether the Agent can start a session without the user signing in first.
+	//
+	// Clients use this field to decide whether to offer sign-in. Clients MUST treat
+	// a value they do not recognize as 'unknown'.
+	State AuthState `json:"state"`
+}
+
+func (v *AuthStatusResponse) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh AuthStatusResponse
+	v.State = fresh.State
+	type plain AuthStatusResponse
+	type AuthStatusResponse struct {
+		*plain
+		Meta     json.RawMessage `json:"_meta"`
+		Accounts json.RawMessage `json:"accounts"`
+	}
+	raw := AuthStatusResponse{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "accounts", "state"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenientItems(raw.Accounts, &v.Accounts, shapeAuthAccount)
+	if maybeAbsent(&v.State) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.State, "state", false); err != nil {
+			return propertyError(err, "AuthStatusResponse", "state")
+		}
+	}
+	return nil
+}
+
+func (v *AuthStatusResponse) Validate() error {
+	if v.State == "" {
+		return fmt.Errorf("state is required")
+	}
+	return nil
+}
+
+// Notification the Agent sends when its authentication status changes.
+//
+// Each notification has the same fields as an 'auth/status' result. It is a
+// complete snapshot that replaces the status the Client holds for the
+// whole connection.
+//
+// Agents that advertise 'auth.status' MAY send 'auth/status_update' at any
+// time after 'initialize'.
+//
+// After the first snapshot, the Agent SHOULD send an update only if the new
+// snapshot differs from the previous one. The previous snapshot is the
+// 'auth/status' result or 'auth/status_update' notification the Agent sent
+// most recently on the same connection.
+//
+// See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication#status-updates)
+type AuthStatusUpdateNotification struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The accounts and credentials the Agent has configured, for display only.
+	//
+	// Optional. Omitted and empty are equivalent and mean no accounts are reported.
+	// Agents that hold several accounts or credentials SHOULD list each of them and
+	// mark the ones in use with 'active'.
+	Accounts []AuthAccount `json:"accounts,omitempty"`
+	// Whether the Agent can start a session without the user signing in first.
+	//
+	// Clients use this field to decide whether to offer sign-in. Clients MUST treat
+	// a value they do not recognize as 'unknown'.
+	State AuthState `json:"state"`
+}
+
+func (v *AuthStatusUpdateNotification) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh AuthStatusUpdateNotification
+	v.State = fresh.State
+	type plain AuthStatusUpdateNotification
+	type AuthStatusUpdateNotification struct {
+		*plain
+		Meta     json.RawMessage `json:"_meta"`
+		Accounts json.RawMessage `json:"accounts"`
+	}
+	raw := AuthStatusUpdateNotification{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "accounts", "state"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenientItems(raw.Accounts, &v.Accounts, shapeAuthAccount)
+	if maybeAbsent(&v.State) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.State, "state", false); err != nil {
+			return propertyError(err, "AuthStatusUpdateNotification", "state")
+		}
+	}
+	return nil
+}
+
+func (v *AuthStatusUpdateNotification) Validate() error {
+	if v.State == "" {
+		return fmt.Errorf("state is required")
+	}
 	return nil
 }
 
@@ -1924,6 +2211,15 @@ type ClientSessionCapabilities struct {
 	// Supplying '{}' means the client can offer prompt suggestions made of
 	// 'text' and 'resource_link' content blocks.
 	PromptSuggestions *PromptSuggestionsCapabilities `json:"promptSuggestions,omitempty"`
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Support for 'token_usage' session updates.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Client does not advertise support.
+	// Supplying '{}' means the Client handles 'token_usage'.
+	TokenUsage *TokenUsageCapabilities `json:"tokenUsage,omitempty"`
 }
 
 func (v *ClientSessionCapabilities) UnmarshalJSON(b []byte) error {
@@ -1939,12 +2235,13 @@ func (v *ClientSessionCapabilities) UnmarshalJSON(b []byte) error {
 		Cursors           json.RawMessage `json:"cursors"`
 		Notices           json.RawMessage `json:"notices"`
 		PromptSuggestions json.RawMessage `json:"promptSuggestions"`
+		TokenUsage        json.RawMessage `json:"tokenUsage"`
 	}
 	raw := ClientSessionCapabilities{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "compaction", "configOptions", "cursors", "notices", "promptSuggestions"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "compaction", "configOptions", "cursors", "notices", "promptSuggestions", "tokenUsage"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
@@ -1953,6 +2250,7 @@ func (v *ClientSessionCapabilities) UnmarshalJSON(b []byte) error {
 	decodeLenient(raw.Cursors, &v.Cursors)
 	decodeLenient(raw.Notices, &v.Notices)
 	decodeLenient(raw.PromptSuggestions, &v.PromptSuggestions)
+	decodeLenient(raw.TokenUsage, &v.TokenUsage)
 	return nil
 }
 
@@ -4122,6 +4420,134 @@ func (v *CreateTerminalResponse) UnmarshalJSON(b []byte) error {
 func (v *CreateTerminalResponse) Validate() error {
 	if v.TerminalId == "" {
 		return fmt.Errorf("terminalId is required")
+	}
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// The running total of tokens for a session and its subagents.
+//
+// It has the same token count fields as 'Usage'. The optional 'models' list splits
+// the total by model.
+//
+// The total covers the model calls that the Agent knows of for the session and its
+// subagents, counted from a point the Agent chooses. Agents MUST NOT include sessions
+// other than this session and its subagents. A value lower than the previous one
+// means the Agent reset its total.
+//
+// Each value replaces the previous one as a whole. Clients MUST NOT add up successive
+// values, add 'token_usage' values to them, or add a child session's value to an
+// ancestor's, which already includes it.
+//
+// See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+type CumulativeUsage struct {
+	// The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+	// metadata to their interactions. Omitted and 'null' are equivalent and mean no metadata.
+	// Implementations MUST NOT assign meaning to keys they do not recognize.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// Input tokens read from the prompt cache. Part of 'inputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	CachedReadTokens *uint64 `json:"cachedReadTokens,omitempty"`
+	// Input tokens written to the prompt cache. Part of 'inputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	CachedWriteTokens *uint64 `json:"cachedWriteTokens,omitempty"`
+	// All input tokens, including cached input. Part of 'totalTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	// Agents SHOULD send it when they know it.
+	InputTokens *uint64 `json:"inputTokens,omitempty"`
+	// The total, split by model.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting the
+	// split. Each model has one entry, and Agents MUST NOT count the same tokens in more
+	// than one entry. The entries add up to the total, or to less when the Agent does not
+	// know which model used some of the tokens.
+	Models []ModelUsage `json:"models,omitempty"`
+	// All generated tokens, including reasoning. Part of 'totalTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	// Agents SHOULD send it when they know it.
+	OutputTokens *uint64 `json:"outputTokens,omitempty"`
+	// Output tokens spent on thoughts or reasoning. Part of 'outputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	ThoughtTokens *uint64 `json:"thoughtTokens,omitempty"`
+	// All tokens processed: input plus output.
+	//
+	// Required and non-null. An Agent that sends both 'inputTokens' and 'outputTokens'
+	// MUST send a 'totalTokens' equal to their sum.
+	TotalTokens uint64 `json:"totalTokens"`
+}
+
+func (v CumulativeUsage) MarshalJSON() ([]byte, error) {
+	type Alias CumulativeUsage
+	var a Alias
+	a = Alias(v)
+	type wire struct {
+		Meta              Meta          `json:"_meta,omitempty"`
+		CachedReadTokens  *uint64       `json:"cachedReadTokens,omitempty"`
+		CachedWriteTokens *uint64       `json:"cachedWriteTokens,omitempty"`
+		InputTokens       *uint64       `json:"inputTokens,omitempty"`
+		Models            *[]ModelUsage `json:"models,omitempty"`
+		OutputTokens      *uint64       `json:"outputTokens,omitempty"`
+		ThoughtTokens     *uint64       `json:"thoughtTokens,omitempty"`
+		TotalTokens       uint64        `json:"totalTokens"`
+	}
+	return json.Marshal(wire{
+		CachedReadTokens:  a.CachedReadTokens,
+		CachedWriteTokens: a.CachedWriteTokens,
+		InputTokens:       a.InputTokens,
+		Meta:              a.Meta,
+		Models:            nilIf(a.Models == nil, &a.Models),
+		OutputTokens:      a.OutputTokens,
+		ThoughtTokens:     a.ThoughtTokens,
+		TotalTokens:       a.TotalTokens,
+	})
+}
+
+func (v *CumulativeUsage) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh CumulativeUsage
+	v.TotalTokens = fresh.TotalTokens
+	type plain CumulativeUsage
+	type CumulativeUsage struct {
+		*plain
+		Meta              json.RawMessage `json:"_meta"`
+		CachedReadTokens  json.RawMessage `json:"cachedReadTokens"`
+		CachedWriteTokens json.RawMessage `json:"cachedWriteTokens"`
+		InputTokens       json.RawMessage `json:"inputTokens"`
+		Models            json.RawMessage `json:"models"`
+		OutputTokens      json.RawMessage `json:"outputTokens"`
+		ThoughtTokens     json.RawMessage `json:"thoughtTokens"`
+	}
+	raw := CumulativeUsage{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "cachedReadTokens", "cachedWriteTokens", "inputTokens", "models", "outputTokens", "thoughtTokens", "totalTokens"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenient(raw.CachedReadTokens, &v.CachedReadTokens)
+	decodeLenient(raw.CachedWriteTokens, &v.CachedWriteTokens)
+	decodeLenient(raw.InputTokens, &v.InputTokens)
+	decodeLenient(raw.Models, &v.Models, shapeCumulativeUsageModels)
+	decodeLenient(raw.OutputTokens, &v.OutputTokens)
+	decodeLenient(raw.ThoughtTokens, &v.ThoughtTokens)
+	if maybeAbsent(&v.TotalTokens) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.TotalTokens, "totalTokens", false); err != nil {
+			return propertyError(err, "CumulativeUsage", "totalTokens")
+		}
 	}
 	return nil
 }
@@ -7497,7 +7923,7 @@ type ExtResponse = json.RawMessage
 
 // File system capabilities that a client may support.
 //
-// See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#filesystem)
+// See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#file-system)
 type FileSystemCapabilities struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -7606,10 +8032,6 @@ type IdleStateUpdateEndTurn struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta       Meta   `json:"_meta,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateEndTurn) UnmarshalJSON(b []byte) error {
@@ -7621,18 +8043,16 @@ func (v *IdleStateUpdateEndTurn) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateEndTurn
 	type IdleStateUpdateEndTurn struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateEndTurn{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7649,10 +8069,6 @@ type IdleStateUpdateMaxTokens struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta       Meta   `json:"_meta,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateMaxTokens) UnmarshalJSON(b []byte) error {
@@ -7664,18 +8080,16 @@ func (v *IdleStateUpdateMaxTokens) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateMaxTokens
 	type IdleStateUpdateMaxTokens struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateMaxTokens{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7693,10 +8107,6 @@ type IdleStateUpdateMaxTurnRequests struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta       Meta   `json:"_meta,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateMaxTurnRequests) UnmarshalJSON(b []byte) error {
@@ -7708,18 +8118,16 @@ func (v *IdleStateUpdateMaxTurnRequests) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateMaxTurnRequests
 	type IdleStateUpdateMaxTurnRequests struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateMaxTurnRequests{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7736,10 +8144,6 @@ type IdleStateUpdateRefusal struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta       Meta   `json:"_meta,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateRefusal) UnmarshalJSON(b []byte) error {
@@ -7751,18 +8155,16 @@ func (v *IdleStateUpdateRefusal) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateRefusal
 	type IdleStateUpdateRefusal struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateRefusal{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7779,10 +8181,6 @@ type IdleStateUpdateCancelled struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta       Meta   `json:"_meta,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateCancelled) UnmarshalJSON(b []byte) error {
@@ -7794,18 +8192,16 @@ func (v *IdleStateUpdateCancelled) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateCancelled
 	type IdleStateUpdateCancelled struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateCancelled{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7827,10 +8223,6 @@ type IdleStateUpdateError struct {
 	// Agents SHOULD include it.
 	Error      *Error `json:"error,omitempty"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateError) UnmarshalJSON(b []byte) error {
@@ -7844,18 +8236,16 @@ func (v *IdleStateUpdateError) UnmarshalJSON(b []byte) error {
 		*plain
 		Meta  json.RawMessage `json:"_meta"`
 		Error json.RawMessage `json:"error"`
-		Usage json.RawMessage `json:"usage"`
 	}
 	raw := IdleStateUpdateError{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "error", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "error", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
 	decodeLenient(raw.Error, &v.Error, shapeError)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -7876,10 +8266,6 @@ type IdleStateUpdateOther struct {
 	Meta Meta `json:"_meta,omitempty"`
 	// Unrecognized stop reason.
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 	// AdditionalProperties holds the members that the schema does not name.
 	AdditionalProperties map[string]json.RawMessage `json:"-"`
 }
@@ -7904,25 +8290,23 @@ func (v *IdleStateUpdateOther) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateOther
 	type IdleStateUpdateOther struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateOther{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
 			return propertyError(err, "IdleStateUpdateOther", "stopReason")
 		}
 	}
-	v.AdditionalProperties = additionalProperties(b, "_meta", "stopReason", "usage")
+	v.AdditionalProperties = additionalProperties(b, "_meta", "stopReason")
 	return nil
 }
 
@@ -7932,10 +8316,6 @@ type IdleStateUpdateNone struct {
 	// Implementations MUST NOT make assumptions about values at these keys.
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta Meta `json:"_meta,omitempty"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *IdleStateUpdateNone) UnmarshalJSON(b []byte) error {
@@ -7945,18 +8325,16 @@ func (v *IdleStateUpdateNone) UnmarshalJSON(b []byte) error {
 	type plain IdleStateUpdateNone
 	type IdleStateUpdateNone struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := IdleStateUpdateNone{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	return nil
 }
 
@@ -8325,25 +8703,24 @@ func (v *Implementation) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// **UNSTABLE**
+// An initial value for a config option, sent in 'configOptions' on a session setup request.
 //
-// This capability is not part of the spec yet, and may be removed or changed at any point.
+// An entry has the parameters of 'session/set_config_option' without 'sessionId'. The Agent
+// MUST ignore an entry with an unknown 'configId', a 'type' that does not match the option,
+// or a value that is not allowed. Unlike 'session/set_config_option', it does not reject the
+// request.
 //
-// An initial value for a config option, sent on session setup requests.
+// Clients MUST NOT send 'type: "boolean"' entries unless they advertised
+// 'clientCapabilities.session.configOptions.boolean'.
 //
-// Same shape as 'session/set_config_option' without 'sessionId'. Unlike
-// 'session/set_config_option', an unknown 'configId', a 'type' that does not match the
-// option, or a value that is not allowed is ignored instead of rejected.
-//
-// Clients only send 'type: "boolean"' entries when they advertise
-// 'sessionCapabilities.configOptions.boolean'.
+// See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
 // A boolean value ('type: "boolean"').
 type InitialSessionConfigOptionBoolean struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// The ID of the configuration option to set.
 	ConfigId SessionConfigId `json:"configId"`
@@ -8405,7 +8782,7 @@ type InitialSessionConfigOptionValueId struct {
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// The ID of the configuration option to set.
 	ConfigId SessionConfigId `json:"configId"`
@@ -8982,13 +9359,13 @@ func (v *ListSessionsResponse) Validate() error {
 //
 // Only available if the Agent supports the 'loadSession' capability.
 //
-// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/draft/session-setup#loading-sessions)
+// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
 type LoadSessionRequest struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Additional workspace roots to activate for this session. Each path MUST be absolute.
 	//
@@ -8997,21 +9374,22 @@ type LoadSessionRequest struct {
 	// session. It MAY differ from any previously used or reported list as long as
 	// the request 'cwd' matches the session's 'cwd'.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// **UNSTABLE**
+	// Initial values for the loaded session's configuration options.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Clients MUST NOT send 'configOptions' unless the Agent advertises
+	// 'sessionCapabilities.options'. When they include the field, they MUST send an
+	// array. Omit it or send '[]' to use the session's restored values.
 	//
-	// Initial values for the session's config options.
+	// The Agent applies the entries in order, as if the Client had called
+	// 'session/set_config_option' once per entry after setup.
 	//
-	// Optional. Omitted and 'null' are equivalent to an empty list. Clients MUST only send
-	// this when the Agent advertises 'sessionCapabilities.options'.
+	// The Agent MUST reject the request with '-32602' (Invalid params) if an entry does not
+	// match the schema or two entries have the same 'configId'. It MUST ignore an entry if
+	// the 'configId' is unknown, the 'type' does not match the option, or the option does
+	// not accept the value at that point.
 	//
-	// The Agent applies the entries in list order, as if the Client had called
-	// 'session/set_config_option' for each entry after the session was set up. Malformed
-	// entries and duplicate 'configId' values fail the request with '-32602'. The Agent MUST
-	// ignore an entry whose 'configId' is unknown, whose 'type' does not match the option,
-	// or whose value is not allowed when it is applied. The 'configOptions' in the response contain the values the session actually
-	// has. The Agent SHOULD NOT send 'config_option_update' notifications for these entries.
+	// The Agent MUST return the values the session actually has in 'configOptions' in the
+	// response. It SHOULD NOT send 'config_option_update' notifications for these entries.
 	ConfigOptions []InitialSessionConfigOption `json:"configOptions,omitempty"`
 	// The working directory for this session. Must be an absolute path.
 	Cwd string `json:"cwd"`
@@ -9351,7 +9729,7 @@ func (v *McpCapabilities) UnmarshalJSON(b []byte) error {
 // See protocol docs: [MCP Servers](https://agentclientprotocol.com/protocol/v1/draft/session-setup#mcp-servers)
 // HTTP transport configuration
 //
-// Only available when the Agent capabilities indicate 'mcp_capabilities.http' is 'true'.
+// Only available when the Agent capabilities indicate 'mcpCapabilities.http' is 'true'.
 type McpServerHttpInline struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -9433,7 +9811,7 @@ func (v *McpServerHttpInline) Validate() error {
 
 // SSE transport configuration
 //
-// Only available when the Agent capabilities indicate 'mcp_capabilities.sse' is 'true'.
+// Only available when the Agent capabilities indicate 'mcpCapabilities.sse' is 'true'.
 type McpServerSseInline struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -9519,7 +9897,7 @@ func (v *McpServerSseInline) Validate() error {
 //
 // # ACP transport configuration
 //
-// Only available when the Agent capabilities indicate 'mcp_capabilities.acp' is 'true'.
+// Only available when the Agent capabilities indicate 'mcpCapabilities.acp' is 'true'.
 // The MCP server is provided by an ACP component and communicates over the ACP channel.
 type McpServerAcpInline struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
@@ -9584,19 +9962,19 @@ func (v *McpServerAcpInline) Validate() error {
 type McpServer struct {
 	// HTTP transport configuration
 	//
-	// Only available when the Agent capabilities indicate 'mcp_capabilities.http' is 'true'.
+	// Only available when the Agent capabilities indicate 'mcpCapabilities.http' is 'true'.
 	Http *McpServerHttpInline `json:"-"`
 	// SSE transport configuration
 	//
-	// Only available when the Agent capabilities indicate 'mcp_capabilities.sse' is 'true'.
+	// Only available when the Agent capabilities indicate 'mcpCapabilities.sse' is 'true'.
 	Sse *McpServerSseInline `json:"-"`
 	// **UNSTABLE**
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
-	// # ACP transport configuration
+	// ACP transport configuration
 	//
-	// Only available when the Agent capabilities indicate 'mcp_capabilities.acp' is 'true'.
+	// Only available when the Agent capabilities indicate 'mcpCapabilities.acp' is 'true'.
 	// The MCP server is provided by an ACP component and communicates over the ACP channel.
 	Acp *McpServerAcpInline `json:"-"`
 	// Stdio transport configuration
@@ -10086,6 +10464,61 @@ func (v *McpServerStdio) Validate() error {
 // Unique identifier for a message within a session.
 type MessageId string
 
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// One model's part of the running total in 'cumulativeUsage'.
+//
+// See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+type ModelUsage struct {
+	// The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+	// metadata to their interactions. Omitted and 'null' are equivalent and mean no metadata.
+	// Implementations MUST NOT assign meaning to keys they do not recognize.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The model that processed these tokens.
+	//
+	// Agents SHOULD send the identifier used for the calls, such as the provider's model
+	// ID. A display name or an alias is not that identifier.
+	Model string `json:"model"`
+	// This model's part of the total.
+	Usage Usage `json:"usage"`
+}
+
+func (v *ModelUsage) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh ModelUsage
+	v.Model = fresh.Model
+	v.Usage = fresh.Usage
+	type plain ModelUsage
+	type ModelUsage struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := ModelUsage{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "model", "usage"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if maybeAbsent(&v.Model) || maybeAbsent(&v.Usage) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Model, "model", false); err != nil {
+			return propertyError(err, "ModelUsage", "model")
+		}
+		if err := requireMember(members, &v.Usage, "usage", false); err != nil {
+			return propertyError(err, "ModelUsage", "usage")
+		}
+	}
+	return nil
+}
+
 // Items for a multi-select (array) property schema.
 // Multi-select string items with plain string values.
 type MultiSelectItemsString struct {
@@ -10448,13 +10881,13 @@ func (v *MultiSelectPropertySchema) Validate() error {
 
 // Request parameters for creating a new session.
 //
-// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/draft/session-setup#creating-a-session)
+// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/session-setup#creating-a-session)
 type NewSessionRequest struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Additional workspace roots for this session. Each path MUST be absolute.
 	//
@@ -10462,22 +10895,23 @@ type NewSessionRequest struct {
 	// remains the base for relative paths. When omitted or empty, no
 	// additional roots are activated for the new session.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// **UNSTABLE**
+	// Initial values for the new session's configuration options.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Clients MUST NOT send 'configOptions' unless the Agent advertises
+	// 'sessionCapabilities.options'. When they include the field, they MUST send an
+	// array. Omit it or send '[]' to use the Agent's defaults for the new session.
 	//
-	// Initial values for the session's config options.
+	// The Agent applies the entries in order, as if the Client had called
+	// 'session/set_config_option' once per entry after setup.
 	//
-	// Optional. Omitted and 'null' are equivalent to an empty list. Clients MUST only send
-	// this when the Agent advertises 'sessionCapabilities.options'.
+	// The Agent MUST reject the request with '-32602' (Invalid params) if an entry does not
+	// match the schema or two entries have the same 'configId'. It MUST ignore an entry if
+	// the 'configId' is unknown, the 'type' does not match the option, or the option does
+	// not accept the value at that point.
 	//
-	// The Agent applies the entries in list order, as if the Client had called
-	// 'session/set_config_option' for each entry after the session was set up. Malformed
-	// entries and duplicate 'configId' values fail the request with '-32602'. The Agent MUST
-	// ignore an entry whose 'configId' is unknown, whose 'type' does not match the option,
-	// or whose value is not allowed when it is applied. The 'configOptions' in the response contain the values the session actually
-	// has. The Agent SHOULD NOT send 'config_option_update' notifications for these entries,
-	// and SHOULD NOT send other 'session/update' notifications caused by applying them
+	// The Agent MUST return the values the session actually has in 'configOptions' in the
+	// response. It SHOULD NOT send 'config_option_update' notifications for these entries.
+	// It SHOULD NOT send other 'session/update' notifications caused by these entries
 	// before it responds.
 	ConfigOptions []InitialSessionConfigOption `json:"configOptions,omitempty"`
 	// The working directory for this session. Must be an absolute path.
@@ -11701,22 +12135,16 @@ func (v *PromptRequest) Validate() error {
 
 // Response from processing a user prompt.
 //
-// See protocol docs: [Check for Completion](https://agentclientprotocol.com/protocol/v1/draft/prompt-turn#4-check-for-completion)
+// See protocol docs: [Check for Completion](https://agentclientprotocol.com/protocol/v1/prompt-turn#4-check-for-completion)
 type PromptResponse struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Indicates why the agent stopped processing the turn.
 	StopReason StopReason `json:"stopReason"`
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
-	// Token usage for this turn (optional).
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *PromptResponse) UnmarshalJSON(b []byte) error {
@@ -11728,18 +12156,16 @@ func (v *PromptResponse) UnmarshalJSON(b []byte) error {
 	type plain PromptResponse
 	type PromptResponse struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := PromptResponse{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.StopReason, "stopReason", false); err != nil {
@@ -12113,6 +12539,43 @@ func (v *ProvidersCapabilities) UnmarshalJSON(b []byte) error {
 		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := ProvidersCapabilities{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Quota capabilities supported by the Agent.
+//
+// Supplying '{}' means the Agent supports the 'quota/status' method and can send
+// 'quota/status_update' notifications.
+type QuotaCapabilities struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+}
+
+func (v *QuotaCapabilities) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	type plain QuotaCapabilities
+	type QuotaCapabilities struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := QuotaCapabilities{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
@@ -12842,7 +13305,7 @@ type ResumeSessionRequest struct {
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Additional workspace roots to activate for this session. Each path MUST be absolute.
 	//
@@ -12851,21 +13314,22 @@ type ResumeSessionRequest struct {
 	// session. It MAY differ from any previously used or reported list as long as
 	// the request 'cwd' matches the session's 'cwd'.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// **UNSTABLE**
+	// Initial values for the resumed session's configuration options.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Clients MUST NOT send 'configOptions' unless the Agent advertises
+	// 'sessionCapabilities.options'. When they include the field, they MUST send an
+	// array. Omit it or send '[]' to use the session's restored values.
 	//
-	// Initial values for the session's config options.
+	// The Agent applies the entries in order, as if the Client had called
+	// 'session/set_config_option' once per entry after setup.
 	//
-	// Optional. Omitted and 'null' are equivalent to an empty list. Clients MUST only send
-	// this when the Agent advertises 'sessionCapabilities.options'.
+	// The Agent MUST reject the request with '-32602' (Invalid params) if an entry does not
+	// match the schema or two entries have the same 'configId'. It MUST ignore an entry if
+	// the 'configId' is unknown, the 'type' does not match the option, or the option does
+	// not accept the value at that point.
 	//
-	// The Agent applies the entries in list order, as if the Client had called
-	// 'session/set_config_option' for each entry after the session was set up. Malformed
-	// entries and duplicate 'configId' values fail the request with '-32602'. The Agent MUST
-	// ignore an entry whose 'configId' is unknown, whose 'type' does not match the option,
-	// or whose value is not allowed when it is applied. The 'configOptions' in the response contain the values the session actually
-	// has. The Agent SHOULD NOT send 'config_option_update' notifications for these entries.
+	// The Agent MUST return the values the session actually has in 'configOptions' in the
+	// response. It SHOULD NOT send 'config_option_update' notifications for these entries.
 	ConfigOptions []InitialSessionConfigOption `json:"configOptions,omitempty"`
 	// The working directory for this session. Must be an absolute path.
 	Cwd string `json:"cwd"`
@@ -13275,14 +13739,10 @@ type SessionCapabilities struct {
 	// Optional. Omitted or 'null' both mean the agent does not advertise support.
 	// Supplying '{}' means the agent supports listing sessions.
 	List *SessionListCapabilities `json:"list,omitempty"`
-	// **UNSTABLE**
+	// Whether the Agent supports 'session/options'.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
-	// Whether the agent supports 'session/options'.
-	//
-	// Optional. Omitted or 'null' both mean the agent does not advertise support.
-	// Supplying '{}' means the agent supports 'session/options' and accepts initial
+	// Optional. Omitted or 'null' both mean the Agent does not advertise support.
+	// Supplying '{}' means the Agent supports 'session/options' and accepts initial
 	// config option values on session setup requests.
 	Options *SessionOptionsCapabilities `json:"options,omitempty"`
 	// Whether the agent supports 'session/resume'.
@@ -13304,17 +13764,13 @@ type SessionCapabilities struct {
 	// Optional. Omitted or 'null' both mean the agent does not advertise support.
 	// Supplying '{}' means the agent supports 'systemPrompt' in 'append' mode.
 	SystemPrompt *SessionSystemPromptCapabilities `json:"systemPrompt,omitempty"`
-	// **UNSTABLE**
+	// Whether the Agent supports 'session/set_title'.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Optional. Omitted or 'null' both mean the Agent does not advertise support.
+	// Supplying '{}' means Clients can set session titles.
 	//
-	// Whether the agent supports 'session/set_title'.
-	//
-	// Agents report titles through 'session/list' and 'session_info_update' without this
-	// capability. It only advertises that Clients can set titles.
-	//
-	// Optional. Omitted or 'null' both mean the agent does not advertise support.
-	// Supplying '{}' means the agent supports setting session titles.
+	// Agents report titles through 'session/list' and 'session_info_update' whether or not
+	// they advertise this capability.
 	Title *SessionTitleCapabilities `json:"title,omitempty"`
 }
 
@@ -13702,10 +14158,6 @@ const (
 	SessionConfigOptionCategoryModel SessionConfigOptionCategory = "model"
 	// Model-related configuration parameter.
 	SessionConfigOptionCategoryModelConfig SessionConfigOptionCategory = "model_config"
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
 	// Response speed selector, such as a fast mode toggle.
 	SessionConfigOptionCategorySpeed SessionConfigOptionCategory = "speed"
 	// Thought/reasoning level selector.
@@ -14668,20 +15120,18 @@ func (v *SessionNotification) Validate() error {
 	return nil
 }
 
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
 // Capabilities for the 'session/options' method.
 //
-// Supplying '{}' means the agent supports 'session/options' and accepts initial config
+// Supplying '{}' means the Agent supports 'session/options' and accepts initial config
 // option values on session setup requests.
+//
+// See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-config-options#checking-support)
 type SessionOptionsCapabilities struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 }
 
@@ -14705,13 +15155,177 @@ func (v *SessionOptionsCapabilities) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// A display-only reference to another session that this tool call operates on,
-// such as a subagent it created, delegated to, or is waiting on.
+// Request parameters for 'session/options', which returns the config options a session
+// would start with, without creating or resuming it.
 //
-// The referenced session must already be known to the Client through ordinary
-// session setup or a 'subagent_update' announcement. The reference does not
-// establish ownership, grant any Client-initiated controls, or report that the
-// referenced session received or finished any work.
+// Only available if the Agent supports the 'sessionCapabilities.options' capability.
+//
+// When it answers 'session/options', the Agent MUST NOT create or resume a session, send
+// 'session/update' notifications, add an entry to 'session/list', or change an existing
+// session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+// options, and the same rules apply to that process.
+//
+// See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+type SessionOptionsRequest struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// Additional workspace roots the session would use alongside 'cwd'.
+	//
+	// If a Client includes 'additionalDirectories', it MUST send an array of absolute
+	// paths. Omit the field or send '[]' to use 'cwd' as the only workspace root.
+	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
+	// The working directory the session would use. Must be an absolute path.
+	Cwd string `json:"cwd"`
+	// The ID of an existing session.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean a new session.
+	// Clients MUST NOT send 'sessionId' unless the Agent supports at least one
+	// of these methods.
+	//
+	// - 'session/load' ('loadSession')
+	// - 'session/resume' ('sessionCapabilities.resume')
+	//
+	// For an existing session, the Agent returns the options that 'session/load'
+	// or 'session/resume' would return for the same 'cwd' and 'additionalDirectories'.
+	// The same 'cwd' rules apply.
+	//
+	// The Agent doesn't require the session to be active on this connection.
+	// If the session does not exist, the Agent MUST respond with '-32002'
+	// (Resource not found).
+	SessionId *SessionId `json:"sessionId,omitempty"`
+}
+
+func (v *SessionOptionsRequest) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh SessionOptionsRequest
+	v.Cwd = fresh.Cwd
+	type plain SessionOptionsRequest
+	type SessionOptionsRequest struct {
+		*plain
+		Meta                  json.RawMessage `json:"_meta"`
+		AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
+	}
+	raw := SessionOptionsRequest{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "additionalDirectories", "cwd", "sessionId"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if err := rejectNullItems[string](raw.AdditionalDirectories); err != nil {
+		return propertyError(err, "SessionOptionsRequest", "additionalDirectories")
+	}
+	if _, err := decodeField(raw.AdditionalDirectories, &v.AdditionalDirectories); err != nil {
+		return propertyError(err, "SessionOptionsRequest", "additionalDirectories")
+	}
+	if maybeAbsent(&v.Cwd) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Cwd, "cwd", false); err != nil {
+			return propertyError(err, "SessionOptionsRequest", "cwd")
+		}
+	}
+	return nil
+}
+
+func (v *SessionOptionsRequest) Validate() error {
+	if v.Cwd == "" {
+		return fmt.Errorf("cwd is required")
+	}
+	return nil
+}
+
+// Response from 'session/options'.
+//
+// The response is a snapshot. The options a session actually starts with are the ones
+// in the session setup response.
+//
+// Agents MUST NOT return 'type: "boolean"' options unless the Client advertised
+// 'clientCapabilities.session.configOptions.boolean'.
+//
+// See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+type SessionOptionsResponse struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The config options the session would start with. They follow the same rules as
+	// 'configOptions' in the 'session/new' response.
+	//
+	// Optional. Omitted, 'null', or empty means no config options are advertised.
+	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
+	// The mode state the session would start with, if the Agent supports modes.
+	//
+	// See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/v1/session-modes)
+	Modes *SessionModeState `json:"modes,omitempty"`
+}
+
+func (v SessionOptionsResponse) MarshalJSON() ([]byte, error) {
+	type Alias SessionOptionsResponse
+	var a Alias
+	a = Alias(v)
+	type wire struct {
+		Meta          Meta                   `json:"_meta,omitempty"`
+		ConfigOptions *[]SessionConfigOption `json:"configOptions,omitempty"`
+		Modes         *SessionModeState      `json:"modes,omitempty"`
+	}
+	return json.Marshal(wire{
+		ConfigOptions: nilIf(a.ConfigOptions == nil, &a.ConfigOptions),
+		Meta:          a.Meta,
+		Modes:         a.Modes,
+	})
+}
+
+func (v *SessionOptionsResponse) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	type plain SessionOptionsResponse
+	type SessionOptionsResponse struct {
+		*plain
+		Meta          json.RawMessage `json:"_meta"`
+		ConfigOptions json.RawMessage `json:"configOptions"`
+		Modes         json.RawMessage `json:"modes"`
+	}
+	raw := SessionOptionsResponse{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "configOptions", "modes"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenientItems(raw.ConfigOptions, &v.ConfigOptions, shapeSessionConfigOption)
+	decodeLenient(raw.Modes, &v.Modes, shapeSessionModeState)
+	return nil
+}
+
+func (v *SessionOptionsResponse) Validate() error {
+	return nil
+}
+
+// A display-only reference to a session the tool call operates on.
+//
+// For example, a tool call that waits for several subagents can include
+// one reference for each child.
+//
+// The Client already knows the session ID from session setup or a
+// 'subagent_update' announcement, with one exception. A replayed tool call
+// can keep the recorded ID of an unavailable session.
+//
+// A reference does not announce a session, establish ownership, or give
+// the Client control over it. It does not show whether the session received
+// or finished any work.
+//
+// See protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v1/tool-calls#sessions)
 type SessionReference struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -14939,20 +15553,17 @@ func (v *SessionSystemPromptOverrideCapabilities) UnmarshalJSON(b []byte) error 
 	return nil
 }
 
-// **UNSTABLE**
+// Capabilities for the 'session/set_title' method.
 //
-// This capability is not part of the spec yet, and may be removed or changed at any point.
+// Supplying '{}' means Clients can set session titles.
 //
-// Capabilities for Client-set session titles.
-//
-// Supplying '{}' means the agent supports 'session/set_title'. Agents report titles
-// through 'session/list' and 'session_info_update' without this capability.
+// See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-titles#checking-support)
 type SessionTitleCapabilities struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 }
 
@@ -15831,15 +16442,39 @@ type SessionUsageUpdate struct {
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Cumulative session cost (optional).
-	Cost          *Cost  `json:"cost,omitempty"`
-	SessionUpdate string `json:"sessionUpdate"`
+	Cost *Cost `json:"cost,omitempty"`
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Running total of tokens for the session and its subagents.
+	//
+	// Omitted leaves the last reported total unchanged. 'null' clears it. A value replaces it
+	// as a whole.
+	CumulativeUsage Patch[CumulativeUsage] `json:"cumulativeUsage"`
+	SessionUpdate   string                 `json:"sessionUpdate"`
 	// Total context window size in tokens.
 	Size uint64 `json:"size"`
 	// Tokens currently in context.
 	Used uint64 `json:"used"`
+}
+
+func (v SessionUsageUpdate) MarshalJSON() ([]byte, error) {
+	type Alias SessionUsageUpdate
+	var a Alias
+	a = Alias(v)
+	type base Alias
+	type wire struct {
+		base
+		CumulativeUsage *Patch[CumulativeUsage] `json:"cumulativeUsage,omitempty"`
+	}
+	return json.Marshal(wire{
+		CumulativeUsage: a.CumulativeUsage.orNil(),
+		base:            base(a),
+	})
 }
 
 func (v *SessionUsageUpdate) UnmarshalJSON(b []byte) error {
@@ -15853,18 +16488,20 @@ func (v *SessionUsageUpdate) UnmarshalJSON(b []byte) error {
 	type plain SessionUsageUpdate
 	type SessionUsageUpdate struct {
 		*plain
-		Meta json.RawMessage `json:"_meta"`
-		Cost json.RawMessage `json:"cost"`
+		Meta            json.RawMessage `json:"_meta"`
+		Cost            json.RawMessage `json:"cost"`
+		CumulativeUsage json.RawMessage `json:"cumulativeUsage"`
 	}
 	raw := SessionUsageUpdate{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "cost", "sessionUpdate", "size", "used"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "cost", "cumulativeUsage", "sessionUpdate", "size", "used"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
 	decodeLenient(raw.Cost, &v.Cost, shapeCost)
+	decodePatch(raw.CumulativeUsage, &v.CumulativeUsage, shapeCumulativeUsage)
 	if maybeAbsent(&v.SessionUpdate) || maybeAbsent(&v.Size) || maybeAbsent(&v.Used) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.SessionUpdate, "sessionUpdate", false); err != nil {
@@ -16273,6 +16910,70 @@ func (v *SessionCursorUpdate) Validate() error {
 	return nil
 }
 
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Reports the tokens that a completed model call used.
+//
+// Agents MUST only send this update when the Client advertised
+// the 'session.tokenUsage' Client capability.
+type SessionUpdateTokenUsage struct {
+	// The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+	// metadata to their interactions. Omitted and 'null' are equivalent and mean no metadata.
+	// Implementations MUST NOT assign meaning to keys they do not recognize.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The model that processed these tokens. An update that has a 'model' covers calls
+	// to that model only.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting the
+	// model. Agents SHOULD send it when they know which model processed the tokens.
+	//
+	// Agents SHOULD send the identifier used for the call, such as the provider's model
+	// ID. A display name or an alias is not that identifier. Clients use 'model' as a
+	// label and do not parse it.
+	Model         *string `json:"model,omitempty"`
+	SessionUpdate string  `json:"sessionUpdate"`
+	// The token counts that this update reports.
+	Usage Usage `json:"usage"`
+}
+
+func (v *SessionUpdateTokenUsage) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh SessionUpdateTokenUsage
+	v.SessionUpdate = fresh.SessionUpdate
+	v.Usage = fresh.Usage
+	type plain SessionUpdateTokenUsage
+	type SessionUpdateTokenUsage struct {
+		*plain
+		Meta  json.RawMessage `json:"_meta"`
+		Model json.RawMessage `json:"model"`
+	}
+	raw := SessionUpdateTokenUsage{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "model", "sessionUpdate", "usage"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenient(raw.Model, &v.Model)
+	if maybeAbsent(&v.SessionUpdate) || maybeAbsent(&v.Usage) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.SessionUpdate, "sessionUpdate", false); err != nil {
+			return propertyError(err, "SessionUpdateTokenUsage", "sessionUpdate")
+		}
+		if err := requireMember(members, &v.Usage, "usage", false); err != nil {
+			return propertyError(err, "SessionUpdateTokenUsage", "usage")
+		}
+	}
+	return nil
+}
+
 // Announces a child session created and owned by this session, or updates
 // that ownership association's metadata.
 //
@@ -16661,6 +17362,15 @@ type SessionUpdate struct {
 	// Agents MUST only send this update when the Client advertised
 	// the 'session.cursors' Client capability.
 	CursorUpdate *SessionCursorUpdate `json:"-"`
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Reports the tokens that a completed model call used.
+	//
+	// Agents MUST only send this update when the Client advertised
+	// the 'session.tokenUsage' Client capability.
+	TokenUsage *SessionUpdateTokenUsage `json:"-"`
 	// Announces a child session created and owned by this session, or updates
 	// that ownership association's metadata.
 	//
@@ -16826,6 +17536,13 @@ func (u *SessionUpdate) UnmarshalJSON(b []byte) error {
 			var v SessionCursorUpdate
 			if json.Unmarshal(b, &v) == nil {
 				u.CursorUpdate = &v
+				return nil
+			}
+			failed = true
+		case "token_usage":
+			var v SessionUpdateTokenUsage
+			if json.Unmarshal(b, &v) == nil {
+				u.TokenUsage = &v
 				return nil
 			}
 			failed = true
@@ -17074,6 +17791,18 @@ func (u SessionUpdate) MarshalJSON() ([]byte, error) {
 		m["sessionUpdate"] = json.RawMessage("\"cursor_update\"")
 		return json.Marshal(m)
 	}
+	if u.TokenUsage != nil {
+		_b, _e := json.Marshal(*u.TokenUsage)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(_b, &m) != nil {
+			return []byte{}, errors.New("invalid variant payload")
+		}
+		m["sessionUpdate"] = json.RawMessage("\"token_usage\"")
+		return json.Marshal(m)
+	}
 	if u.SubagentUpdate != nil {
 		_b, _e := json.Marshal(*u.SubagentUpdate)
 		if _e != nil {
@@ -17167,6 +17896,9 @@ func (u *SessionUpdate) Validate() error {
 		count++
 	}
 	if u.CursorUpdate != nil {
+		count++
+	}
+	if u.TokenUsage != nil {
 		count++
 	}
 	if u.SubagentUpdate != nil {
@@ -17674,6 +18406,130 @@ func (v *SetSessionModeResponse) Validate() error {
 	return nil
 }
 
+// Request parameters for setting the title of a session.
+//
+// Only available if the Agent supports the 'sessionCapabilities.title' capability.
+//
+// The Agent doesn't require the session to be active on this connection.
+// If the session does not exist, the
+// [recommended response](https://agentclientprotocol.com/protocol/v1/error#unknown-sessions)
+// is '-32002' (Resource not found) with 'data.sessionId' set to 'params.sessionId'.
+//
+// The Agent returns success only after storing the title. It SHOULD NOT
+// replace the stored title with one it generates.
+//
+// See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+type SetSessionTitleRequest struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The ID of the session to rename.
+	SessionId SessionId `json:"sessionId"`
+	// The new title for the session.
+	//
+	// Required and non-null. The Agent MAY normalize the title before storing it, for
+	// example by trimming whitespace or truncating it. A title the Agent doesn't accept,
+	// including one that is empty after normalization, gets '-32602'.
+	Title string `json:"title"`
+}
+
+func (v *SetSessionTitleRequest) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh SetSessionTitleRequest
+	v.SessionId = fresh.SessionId
+	v.Title = fresh.Title
+	type plain SetSessionTitleRequest
+	type SetSessionTitleRequest struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := SetSessionTitleRequest{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "sessionId", "title"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if maybeAbsent(&v.SessionId) || maybeAbsent(&v.Title) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.SessionId, "sessionId", false); err != nil {
+			return propertyError(err, "SetSessionTitleRequest", "sessionId")
+		}
+		if err := requireMember(members, &v.Title, "title", false); err != nil {
+			return propertyError(err, "SetSessionTitleRequest", "title")
+		}
+	}
+	return nil
+}
+
+func (v *SetSessionTitleRequest) Validate() error {
+	if v.SessionId == "" {
+		return fmt.Errorf("sessionId is required")
+	}
+	if v.Title == "" {
+		return fmt.Errorf("title is required")
+	}
+	return nil
+}
+
+// Response from setting the title of a session.
+//
+// See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+type SetSessionTitleResponse struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The title the Agent stored.
+	//
+	// It differs from the requested title if the Agent normalized it. Clients SHOULD
+	// display this value rather than the one they sent.
+	Title string `json:"title"`
+}
+
+func (v *SetSessionTitleResponse) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh SetSessionTitleResponse
+	v.Title = fresh.Title
+	type plain SetSessionTitleResponse
+	type SetSessionTitleResponse struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := SetSessionTitleResponse{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "title"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if maybeAbsent(&v.Title) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Title, "title", false); err != nil {
+			return propertyError(err, "SetSessionTitleResponse", "title")
+		}
+	}
+	return nil
+}
+
+func (v *SetSessionTitleResponse) Validate() error {
+	if v.Title == "" {
+		return fmt.Errorf("title is required")
+	}
+	return nil
+}
+
 // Current foreground-work state of a reusable child session.
 //
 // Each update is a whole-object snapshot. Idle does not terminate the child.
@@ -17725,10 +18581,6 @@ type StateUpdateIdleEndTurn struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleEndTurn) UnmarshalJSON(b []byte) error {
@@ -17741,18 +18593,16 @@ func (v *StateUpdateIdleEndTurn) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleEndTurn
 	type StateUpdateIdleEndTurn struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleEndTurn{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -17773,10 +18623,6 @@ type StateUpdateIdleMaxTokens struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleMaxTokens) UnmarshalJSON(b []byte) error {
@@ -17789,18 +18635,16 @@ func (v *StateUpdateIdleMaxTokens) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleMaxTokens
 	type StateUpdateIdleMaxTokens struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleMaxTokens{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -17822,10 +18666,6 @@ type StateUpdateIdleMaxTurnRequests struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleMaxTurnRequests) UnmarshalJSON(b []byte) error {
@@ -17838,18 +18678,16 @@ func (v *StateUpdateIdleMaxTurnRequests) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleMaxTurnRequests
 	type StateUpdateIdleMaxTurnRequests struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleMaxTurnRequests{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -17870,10 +18708,6 @@ type StateUpdateIdleRefusal struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleRefusal) UnmarshalJSON(b []byte) error {
@@ -17886,18 +18720,16 @@ func (v *StateUpdateIdleRefusal) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleRefusal
 	type StateUpdateIdleRefusal struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleRefusal{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -17918,10 +18750,6 @@ type StateUpdateIdleCancelled struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleCancelled) UnmarshalJSON(b []byte) error {
@@ -17934,18 +18762,16 @@ func (v *StateUpdateIdleCancelled) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleCancelled
 	type StateUpdateIdleCancelled struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleCancelled{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -17971,10 +18797,6 @@ type StateUpdateIdleError struct {
 	Error      *Error `json:"error,omitempty"`
 	State      string `json:"state"`
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleError) UnmarshalJSON(b []byte) error {
@@ -17989,18 +18811,16 @@ func (v *StateUpdateIdleError) UnmarshalJSON(b []byte) error {
 		*plain
 		Meta  json.RawMessage `json:"_meta"`
 		Error json.RawMessage `json:"error"`
-		Usage json.RawMessage `json:"usage"`
 	}
 	raw := StateUpdateIdleError{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "error", "state", "stopReason", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "error", "state", "stopReason"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
 	decodeLenient(raw.Error, &v.Error, shapeError)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -18025,10 +18845,6 @@ type StateUpdateIdleOther struct {
 	State string `json:"state"`
 	// Unrecognized stop reason.
 	StopReason string `json:"stopReason"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 	// AdditionalProperties holds the members that the schema does not name.
 	AdditionalProperties map[string]json.RawMessage `json:"-"`
 }
@@ -18054,18 +18870,16 @@ func (v *StateUpdateIdleOther) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleOther
 	type StateUpdateIdleOther struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleOther{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) || maybeAbsent(&v.StopReason) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -18075,7 +18889,7 @@ func (v *StateUpdateIdleOther) UnmarshalJSON(b []byte) error {
 			return propertyError(err, "StateUpdateIdleOther", "stopReason")
 		}
 	}
-	v.AdditionalProperties = additionalProperties(b, "_meta", "state", "stopReason", "usage")
+	v.AdditionalProperties = additionalProperties(b, "_meta", "state", "stopReason")
 	return nil
 }
 
@@ -18086,10 +18900,6 @@ type StateUpdateIdleNone struct {
 	// Optional. Omitted and 'null' mean no metadata for this state snapshot.
 	Meta  Meta   `json:"_meta,omitempty"`
 	State string `json:"state"`
-	// **UNSTABLE** Token usage for completed foreground work.
-	//
-	// Optional. Omitted or 'null' means not reported.
-	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (v *StateUpdateIdleNone) UnmarshalJSON(b []byte) error {
@@ -18101,18 +18911,16 @@ func (v *StateUpdateIdleNone) UnmarshalJSON(b []byte) error {
 	type plain StateUpdateIdleNone
 	type StateUpdateIdleNone struct {
 		*plain
-		Meta  json.RawMessage `json:"_meta"`
-		Usage json.RawMessage `json:"usage"`
+		Meta json.RawMessage `json:"_meta"`
 	}
 	raw := StateUpdateIdleNone{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "state", "usage"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "state"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Usage, &v.Usage, shapeUsage)
 	if maybeAbsent(&v.State) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.State, "state", false); err != nil {
@@ -18701,7 +19509,7 @@ const (
 	//
 	// This stop reason MUST be returned when the client sends a 'session/cancel'
 	// notification, even if the cancellation causes exceptions in underlying operations.
-	// Agents SHOULD catch these exceptions and return this semantically meaningful
+	// Agents MUST catch these exceptions and return this semantically meaningful
 	// response to confirm successful cancellation.
 	StopReasonCancelled StopReason = "cancelled"
 )
@@ -19592,6 +20400,89 @@ func (v *TitledMultiSelectItems) Validate() error {
 	return nil
 }
 
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Reports the tokens that a completed model call used.
+//
+// Each update reports new usage. Agents MUST NOT report the same tokens in more than
+// one update, and MUST NOT include estimates. Agents SHOULD send one update for each
+// model call. An Agent that only knows the combined usage of several calls MAY report
+// them in one update.
+//
+// An Agent reports a model call on the session that made it. A child session's calls
+// are sent with the child's 'sessionId' and are not repeated on its parent.
+//
+// This update is not part of the conversation history. Agents SHOULD NOT send it
+// again when 'session/load' replays the conversation.
+//
+// Agents MUST only send this update when the Client advertised
+// the 'session.tokenUsage' Client capability.
+//
+// See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+type TokenUsage struct {
+	// The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+	// metadata to their interactions. Omitted and 'null' are equivalent and mean no metadata.
+	// Implementations MUST NOT assign meaning to keys they do not recognize.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// The model that processed these tokens. An update that has a 'model' covers calls
+	// to that model only.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting the
+	// model. Agents SHOULD send it when they know which model processed the tokens.
+	//
+	// Agents SHOULD send the identifier used for the call, such as the provider's model
+	// ID. A display name or an alias is not that identifier. Clients use 'model' as a
+	// label and do not parse it.
+	Model *string `json:"model,omitempty"`
+	// The token counts that this update reports.
+	Usage Usage `json:"usage"`
+}
+
+func (v *TokenUsage) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh TokenUsage
+	v.Usage = fresh.Usage
+	type plain TokenUsage
+	type TokenUsage struct {
+		*plain
+		Meta  json.RawMessage `json:"_meta"`
+		Model json.RawMessage `json:"model"`
+	}
+	raw := TokenUsage{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "model", "usage"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenient(raw.Model, &v.Model)
+	if maybeAbsent(&v.Usage) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Usage, "usage", false); err != nil {
+			return propertyError(err, "TokenUsage", "usage")
+		}
+	}
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Client support for 'token_usage' session updates.
+//
+// Agents MUST only send 'token_usage' to a Client that advertised this capability.
+//
+// See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+type TokenUsageCapabilities struct{}
+
 // Represents a tool call that the language model has requested.
 //
 // Tool calls are actions that the agent executes on behalf of the language model,
@@ -20474,279 +21365,6 @@ func (v *UnstableArchiveSessionResponse) Validate() error {
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// An account or credential the agent has configured, such as a signed-in user
-// account or an API key.
-//
-// All fields are display information only. Clients MUST NOT use them as stable
-// account identifiers, and SHOULD NOT log them or send them elsewhere, such as to
-// telemetry.
-type UnstableAuthAccount struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-	// Whether the agent currently uses this account by default.
-	//
-	// Several accounts MAY be active, for example one per provider.
-	//
-	// Optional. Omitted and 'null' are equivalent and mean the agent does not indicate whether this account is in effect.
-	Active *bool `json:"active,omitempty"`
-	// Short text shown with the label, such as the credential source, for example
-	// 'API key helper'. MUST NOT contain credentials.
-	//
-	// Optional. Omitted and 'null' are equivalent and mean no description is reported.
-	Description *string `json:"description,omitempty"`
-	// Email address of the user.
-	//
-	// Optional. Omitted and 'null' are equivalent and mean no email is reported.
-	Email *string `json:"email,omitempty"`
-	// Human-readable name for the account, suitable for display on its own,
-	// for example 'Claude Max', 'OpenAI API key', or 'Vertex AI'.
-	Label string `json:"label"`
-	// Display name of the user, such as a username or full name.
-	//
-	// Optional. Omitted and 'null' are equivalent and mean no name is reported.
-	Name *string `json:"name,omitempty"`
-	// Display name of the organization, team, or workspace the account is using.
-	//
-	// Optional. Omitted and 'null' are equivalent and mean no organization is reported.
-	Organization *string `json:"organization,omitempty"`
-}
-
-func (v *UnstableAuthAccount) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	var fresh UnstableAuthAccount
-	v.Label = fresh.Label
-	type plain UnstableAuthAccount
-	type UnstableAuthAccount struct {
-		*plain
-		Meta         json.RawMessage `json:"_meta"`
-		Active       json.RawMessage `json:"active"`
-		Description  json.RawMessage `json:"description"`
-		Email        json.RawMessage `json:"email"`
-		Name         json.RawMessage `json:"name"`
-		Organization json.RawMessage `json:"organization"`
-	}
-	raw := UnstableAuthAccount{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "active", "description", "email", "label", "name", "organization"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenient(raw.Active, &v.Active)
-	decodeLenient(raw.Description, &v.Description)
-	decodeLenient(raw.Email, &v.Email)
-	decodeLenient(raw.Name, &v.Name)
-	decodeLenient(raw.Organization, &v.Organization)
-	if maybeAbsent(&v.Label) {
-		members := jsonMembers(b)
-		if err := requireMember(members, &v.Label, "label", false); err != nil {
-			return propertyError(err, "UnstableAuthAccount", "label")
-		}
-	}
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
-// The agent's overall authentication state.
-type UnstableAuthState string
-
-const (
-	// Credentials are configured. This does not guarantee that they are valid.
-	UnstableAuthStateAuthenticated UnstableAuthState = "authenticated"
-	// The user needs to sign in. This includes credentials that are missing,
-	// expired, or known to be invalid.
-	UnstableAuthStateUnauthenticated UnstableAuthState = "unauthenticated"
-	// No authentication is needed, for example because the agent uses a local model.
-	UnstableAuthStateNotRequired UnstableAuthState = "not_required"
-	// The agent cannot currently determine the state.
-	UnstableAuthStateUnknown UnstableAuthState = "unknown"
-)
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
-// Request parameters for the 'auth/status' method.
-//
-// Queries the agent's current authentication state without changing it.
-//
-// Agents MUST NOT reject it with 'auth_required' ('-32000'), since Clients call it to learn
-// whether authentication is required.
-type UnstableAuthStatusRequest struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-}
-
-func (v *UnstableAuthStatusRequest) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	type plain UnstableAuthStatusRequest
-	type UnstableAuthStatusRequest struct {
-		*plain
-		Meta json.RawMessage `json:"_meta"`
-	}
-	raw := UnstableAuthStatusRequest{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	return nil
-}
-
-func (v *UnstableAuthStatusRequest) Validate() error {
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
-// Response to the 'auth/status' method.
-type UnstableAuthStatusResponse struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-	// The accounts the agent has configured, for display.
-	//
-	// Optional. Omitted and empty are equivalent and mean no accounts are reported.
-	// Agents that hold credentials for several providers or accounts SHOULD list each
-	// of them and mark the ones in effect with 'active'.
-	Accounts []UnstableAuthAccount `json:"accounts,omitempty"`
-	// Whether the agent can start sessions without the user signing in first.
-	//
-	// Clients use this field to decide whether sign-in is needed. Clients MUST treat
-	// values they do not recognize as 'unknown'.
-	State UnstableAuthState `json:"state"`
-}
-
-func (v *UnstableAuthStatusResponse) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	var fresh UnstableAuthStatusResponse
-	v.State = fresh.State
-	type plain UnstableAuthStatusResponse
-	type UnstableAuthStatusResponse struct {
-		*plain
-		Meta     json.RawMessage `json:"_meta"`
-		Accounts json.RawMessage `json:"accounts"`
-	}
-	raw := UnstableAuthStatusResponse{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "accounts", "state"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenientItems(raw.Accounts, &v.Accounts, shapeUnstableAuthAccount)
-	if maybeAbsent(&v.State) {
-		members := jsonMembers(b)
-		if err := requireMember(members, &v.State, "state", false); err != nil {
-			return propertyError(err, "UnstableAuthStatusResponse", "state")
-		}
-	}
-	return nil
-}
-
-func (v *UnstableAuthStatusResponse) Validate() error {
-	if v.State == "" {
-		return fmt.Errorf("state is required")
-	}
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
-// Notification sent by the agent when its authentication status changes.
-//
-// Carries the same fields as the 'auth/status' response. Agents that advertise the
-// 'auth.status' capability MAY send it at any time after 'initialize', and SHOULD only
-// send it when the reported status differs from the last one sent on the connection.
-type UnstableAuthStatusUpdateNotification struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-	// The accounts the agent has configured, for display.
-	//
-	// Optional. Omitted and empty are equivalent and mean no accounts are reported.
-	// Agents that hold credentials for several providers or accounts SHOULD list each
-	// of them and mark the ones in effect with 'active'.
-	Accounts []UnstableAuthAccount `json:"accounts,omitempty"`
-	// Whether the agent can start sessions without the user signing in first.
-	//
-	// Clients use this field to decide whether sign-in is needed. Clients MUST treat
-	// values they do not recognize as 'unknown'.
-	State UnstableAuthState `json:"state"`
-}
-
-func (v *UnstableAuthStatusUpdateNotification) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	var fresh UnstableAuthStatusUpdateNotification
-	v.State = fresh.State
-	type plain UnstableAuthStatusUpdateNotification
-	type UnstableAuthStatusUpdateNotification struct {
-		*plain
-		Meta     json.RawMessage `json:"_meta"`
-		Accounts json.RawMessage `json:"accounts"`
-	}
-	raw := UnstableAuthStatusUpdateNotification{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "accounts", "state"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenientItems(raw.Accounts, &v.Accounts, shapeUnstableAuthAccount)
-	if maybeAbsent(&v.State) {
-		members := jsonMembers(b)
-		if err := requireMember(members, &v.State, "state", false); err != nil {
-			return propertyError(err, "UnstableAuthStatusUpdateNotification", "state")
-		}
-	}
-	return nil
-}
-
-func (v *UnstableAuthStatusUpdateNotification) Validate() error {
-	if v.State == "" {
-		return fmt.Errorf("state is required")
-	}
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
 // Request parameters for 'providers/disable'.
 type UnstableDisableProviderRequest struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
@@ -20832,16 +21450,319 @@ func (v *UnstableDisableProviderResponse) Validate() error {
 	return nil
 }
 
+// Predefined error codes for common JSON-RPC and ACP-specific errors.
+//
+// Standard errors use the JSON-RPC 2.0 codes. ACP-specific errors use the JSON-RPC
+// server-error range (-32000 to -32099), and request cancellation uses -32800 from the
+// range LSP reserves (-32899 to -32800).
+// **Parse error**: Invalid JSON was received by the server.
+// An error occurred on the server while parsing the JSON text.
+type UnstableErrorCodeParseError int32
+
+// **Invalid request**: The JSON sent is not a valid Request object.
+type UnstableErrorCodeInvalidRequest int32
+
+// **Method not found**: The method does not exist or is not available.
+type UnstableErrorCodeMethodNotFound int32
+
+// **Invalid params**: Invalid method parameter(s).
+type UnstableErrorCodeInvalidParams int32
+
+// **Internal error**: Internal JSON-RPC error.
+type UnstableErrorCodeInternalError int32
+
+// **Request cancelled**: Execution of the method was aborted either due to a cancellation request from the caller or
+// because of resource constraints or shutdown.
+type UnstableErrorCodeRequestCancelled int32
+
+// **Authentication required**: Authentication is required before this operation can be performed.
+type UnstableErrorCodeAuthenticationRequired int32
+
+// **Resource not found**: A given resource, such as a session or file, was not found.
+type UnstableErrorCodeResourceNotFound int32
+
+// **Quota exceeded**: A quota limit was reached. Its 'data' can carry 'poolId', 'meterId', and 'resetsAt'.
+//
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+type UnstableErrorCodeQuotaExceeded int32
+
+// **Overloaded**: The receiver cannot handle the request now because it, or a service it depends on,
+// is at capacity. A later attempt can succeed.
+//
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+type UnstableErrorCodeOverloaded int32
+
+// Other undefined error code.
+type UnstableErrorCodeOther int32
+
+type UnstableErrorCode struct {
+	// **Parse error**: Invalid JSON was received by the server.
+	// An error occurred on the server while parsing the JSON text.
+	ParseError *UnstableErrorCodeParseError `json:"-"`
+	// **Invalid request**: The JSON sent is not a valid Request object.
+	InvalidRequest *UnstableErrorCodeInvalidRequest `json:"-"`
+	// **Method not found**: The method does not exist or is not available.
+	MethodNotFound *UnstableErrorCodeMethodNotFound `json:"-"`
+	// **Invalid params**: Invalid method parameter(s).
+	InvalidParams *UnstableErrorCodeInvalidParams `json:"-"`
+	// **Internal error**: Internal JSON-RPC error.
+	InternalError *UnstableErrorCodeInternalError `json:"-"`
+	// **Request cancelled**: Execution of the method was aborted either due to a cancellation request from the caller or
+	// because of resource constraints or shutdown.
+	RequestCancelled *UnstableErrorCodeRequestCancelled `json:"-"`
+	// **Authentication required**: Authentication is required before this operation can be performed.
+	AuthenticationRequired *UnstableErrorCodeAuthenticationRequired `json:"-"`
+	// **Resource not found**: A given resource, such as a session or file, was not found.
+	ResourceNotFound *UnstableErrorCodeResourceNotFound `json:"-"`
+	// **Quota exceeded**: A quota limit was reached. Its 'data' can carry 'poolId', 'meterId', and 'resetsAt'.
+	//
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	QuotaExceeded *UnstableErrorCodeQuotaExceeded `json:"-"`
+	// **Overloaded**: The receiver cannot handle the request now because it, or a service it depends on,
+	// is at capacity. A later attempt can succeed.
+	//
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	Overloaded *UnstableErrorCodeOverloaded `json:"-"`
+	// Other undefined error code.
+	Other *UnstableErrorCodeOther `json:"-"`
+}
+
+func (u *UnstableErrorCode) UnmarshalJSON(b []byte) error {
+	if tryFast(u, b) {
+		return nil
+	}
+	*u = UnstableErrorCode{}
+	if string(b) == "null" {
+		return errors.New("no matching variant for union")
+	}
+	m, err := readUnionObject(b)
+	if err != nil {
+		return err
+	}
+	if m.isObject {
+	}
+	{
+		var v UnstableErrorCodeParseError
+		if json.Unmarshal(b, &v) == nil && v == -32700 {
+			u.ParseError = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeInvalidRequest
+		if json.Unmarshal(b, &v) == nil && v == -32600 {
+			u.InvalidRequest = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeMethodNotFound
+		if json.Unmarshal(b, &v) == nil && v == -32601 {
+			u.MethodNotFound = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeInvalidParams
+		if json.Unmarshal(b, &v) == nil && v == -32602 {
+			u.InvalidParams = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeInternalError
+		if json.Unmarshal(b, &v) == nil && v == -32603 {
+			u.InternalError = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeRequestCancelled
+		if json.Unmarshal(b, &v) == nil && v == -32800 {
+			u.RequestCancelled = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeAuthenticationRequired
+		if json.Unmarshal(b, &v) == nil && v == -32000 {
+			u.AuthenticationRequired = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeResourceNotFound
+		if json.Unmarshal(b, &v) == nil && v == -32002 {
+			u.ResourceNotFound = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeQuotaExceeded
+		if json.Unmarshal(b, &v) == nil && v == -32003 {
+			u.QuotaExceeded = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeOverloaded
+		if json.Unmarshal(b, &v) == nil && v == -32004 {
+			u.Overloaded = &v
+			return nil
+		}
+	}
+	{
+		var v UnstableErrorCodeOther
+		if json.Unmarshal(b, &v) == nil {
+			u.Other = &v
+			return nil
+		}
+	}
+	return unionError(b, "no matching variant for union")
+}
+func (u UnstableErrorCode) MarshalJSON() ([]byte, error) {
+	if u.ParseError != nil {
+		_b, _e := json.Marshal(*u.ParseError)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.InvalidRequest != nil {
+		_b, _e := json.Marshal(*u.InvalidRequest)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.MethodNotFound != nil {
+		_b, _e := json.Marshal(*u.MethodNotFound)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.InvalidParams != nil {
+		_b, _e := json.Marshal(*u.InvalidParams)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.InternalError != nil {
+		_b, _e := json.Marshal(*u.InternalError)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.RequestCancelled != nil {
+		_b, _e := json.Marshal(*u.RequestCancelled)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.AuthenticationRequired != nil {
+		_b, _e := json.Marshal(*u.AuthenticationRequired)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.ResourceNotFound != nil {
+		_b, _e := json.Marshal(*u.ResourceNotFound)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.QuotaExceeded != nil {
+		_b, _e := json.Marshal(*u.QuotaExceeded)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.Overloaded != nil {
+		_b, _e := json.Marshal(*u.Overloaded)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	if u.Other != nil {
+		_b, _e := json.Marshal(*u.Other)
+		if _e != nil {
+			return []byte{}, _e
+		}
+		return _b, nil
+	}
+	return nil, errors.New("UnstableErrorCode has no variant set")
+}
+
+func (u *UnstableErrorCode) Validate() error {
+	var count int
+	if u.ParseError != nil {
+		count++
+	}
+	if u.InvalidRequest != nil {
+		count++
+	}
+	if u.MethodNotFound != nil {
+		count++
+	}
+	if u.InvalidParams != nil {
+		count++
+	}
+	if u.InternalError != nil {
+		count++
+	}
+	if u.RequestCancelled != nil {
+		count++
+	}
+	if u.AuthenticationRequired != nil {
+		count++
+	}
+	if u.ResourceNotFound != nil {
+		count++
+	}
+	if u.QuotaExceeded != nil {
+		count++
+	}
+	if u.Overloaded != nil {
+		count++
+	}
+	if u.Other != nil {
+		count++
+	}
+	if count == 0 {
+		return errors.New("UnstableErrorCode has no variant set")
+	}
+	return nil
+}
+
 // **UNSTABLE**
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Request parameters for forking an existing session.
+// Parameters for [forking a session](https://agentclientprotocol.com/protocol/v1/draft/session-fork)
+// with an Agent that advertises 'sessionCapabilities.fork'.
 //
-// Creates a new session based on the context of an existing one, allowing
-// operations like generating summaries without affecting the original session's history.
+// The new session starts with all of the source session's history before the
+// fork point and nothing after it.
 //
-// Only available if the Agent supports the 'session.fork' capability.
+// Forking leaves the source session and its cursors unchanged. The new
+// session does not inherit those cursors. If the same 'cursorId' appears
+// in both sessions, it identifies a separate cursor in each.
 type UnstableForkSessionRequest struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -20855,43 +21776,51 @@ type UnstableForkSessionRequest struct {
 	// this is the complete resulting additional-root list for the forked
 	// session.
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// **UNSTABLE**
+	// Initial values for the forked session's configuration options.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Clients MUST NOT send 'configOptions' unless the Agent advertises
+	// 'sessionCapabilities.options'. When they include the field, they MUST send an
+	// array. Omit it or send '[]' to use the configuration the fork would otherwise start
+	// with.
 	//
-	// Initial values for the forked session's config options.
+	// The Agent applies the entries in order to the fork's starting configuration, as if
+	// the Client had called 'session/set_config_option' once per entry after setup.
 	//
-	// Optional. Omitted and 'null' are equivalent to an empty list. Clients MUST only send
-	// this when the Agent advertises 'sessionCapabilities.options'.
+	// The Agent MUST reject the request with '-32602' (Invalid params) if an entry does not
+	// match the schema or two entries have the same 'configId'. It MUST ignore an entry if
+	// the 'configId' is unknown, the 'type' does not match the option, or the option does
+	// not accept the value at that point.
 	//
-	// The Agent applies the entries in list order on top of the configuration the fork
-	// starts with, as if the Client had called 'session/set_config_option' for each entry
-	// after the session was set up. Malformed entries and duplicate 'configId' values fail
-	// the request with '-32602'. The Agent MUST ignore an entry whose 'configId' is unknown,
-	// whose 'type' does not match the option, or whose value is not allowed when it is
-	// applied. The 'configOptions' in the response contain the values the session actually
-	// has. The Agent SHOULD NOT send 'config_option_update' notifications for these entries,
-	// and SHOULD NOT send other 'session/update' notifications caused by applying them
+	// The Agent MUST return the values the session actually has in 'configOptions' in the
+	// response. It SHOULD NOT send 'config_option_update' notifications for these entries.
+	// It SHOULD NOT send other 'session/update' notifications caused by these entries
 	// before it responds.
 	ConfigOptions []InitialSessionConfigOption `json:"configOptions,omitempty"`
 	// **UNSTABLE**
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
-	// The session cursor to fork at. The new session's history is the source
-	// session's history before the cursor.
+	// The ID of the cursor that marks the fork point. The fork point stays
+	// fixed as the source session continues.
 	//
-	// Optional. Omitted and 'null' are equivalent and fork the whole session.
+	// Optional. Omitted and 'null' are equivalent. The Agent MUST NOT reject
+	// a request solely because it has no 'cursorId'.
+	//
+	// Without a 'cursorId', the Agent chooses the fork point and SHOULD use
+	// the latest available position. When no work is running, this is the
+	// end of the history the Agent holds for the source session.
+	//
+	// Clients SHOULD send a 'cursorId' when they have a cursor that advertises
+	// 'capabilities.fork' for the position they want.
 	// Clients MUST only send the ID of a cursor that the Agent announced on the
 	// source session and that currently advertises 'capabilities.fork'. The Agent
-	// rejects any other ID with '-32602'. It does not fall back to forking the
-	// whole session.
+	// rejects any other ID with '-32602' (Invalid params).
 	CursorId *CursorId `json:"cursorId,omitempty"`
 	// The working directory for this session. Must be an absolute path.
 	Cwd string `json:"cwd"`
 	// List of MCP servers to connect to for this session.
 	McpServers []McpServer `json:"mcpServers,omitempty"`
-	// The ID of the session to fork.
+	// The ID of the source session.
 	SessionId SessionId `json:"sessionId"`
 	// System-level instructions for the forked session.
 	//
@@ -20971,7 +21900,11 @@ func (v *UnstableForkSessionRequest) Validate() error {
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Response from forking an existing session.
+// Result of 'session/fork'. The new session is active on this connection.
+//
+// The response does not include the copied history. If the Agent supports
+// 'loadSession', the Client can call 'session/load' with the new session's ID
+// to replay that history.
 type UnstableForkSessionResponse struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -20985,7 +21918,7 @@ type UnstableForkSessionResponse struct {
 	//
 	// See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/v1/draft/session-modes)
 	Modes *SessionModeState `json:"modes,omitempty"`
-	// Unique identifier for the newly created forked session.
+	// The ID of the new session.
 	SessionId SessionId `json:"sessionId"`
 }
 
@@ -21373,6 +22306,14 @@ func (v *UnstableMessageMcpNotification) Validate() error {
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
 // Request parameters for 'mcp/message'.
+//
+// 'sessionId' and 'toolCallId' name the session and tool call the request was
+// sent for. Both are optional. The provider can use 'sessionId' to choose
+// which session the request runs for, and 'toolCallId' to show the request
+// with the tool call that the Agent reports. Neither field grants
+// permission to run the request.
+//
+// See RFD: [MCP-over-ACP](https://agentclientprotocol.com/rfds/mcp-over-acp#session-and-tool-call-attribution)
 type UnstableMessageMcpRequest struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -21390,6 +22331,23 @@ type UnstableMessageMcpRequest struct {
 	RequestId UnstableMcpRequestId `json:"requestId"`
 	// The declared ACP MCP server receiving this request.
 	ServerId McpServerAcpId `json:"serverId"`
+	// The session whose work caused this request. It is the 'sessionId' the
+	// Agent uses on 'session/update' for that work. For a child session's work,
+	// that is the child's ID.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent supplied
+	// no session. The Agent SHOULD include it when it knows the session, and
+	// MUST NOT send another session's ID when it does not. A provider that
+	// needs the session to run the request MAY reject a request without it.
+	SessionId *SessionId `json:"sessionId,omitempty"`
+	// The tool call in that session that this request is part of. It is the
+	// 'toolCallId' the Agent uses to report the call in 'session/update'. The
+	// Agent SHOULD report the tool call before it sends the request.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent supplied
+	// no tool call. The Agent MUST NOT send it without 'sessionId'. More than
+	// one request can name the same tool call.
+	ToolCallId *ToolCallId `json:"toolCallId,omitempty"`
 }
 
 func (v UnstableMessageMcpRequest) MarshalJSON() ([]byte, error) {
@@ -21397,18 +22355,22 @@ func (v UnstableMessageMcpRequest) MarshalJSON() ([]byte, error) {
 	var a Alias
 	a = Alias(v)
 	type wire struct {
-		Meta      Meta                        `json:"_meta,omitempty"`
-		Method    string                      `json:"method"`
-		Params    *map[string]json.RawMessage `json:"params,omitempty"`
-		RequestId UnstableMcpRequestId        `json:"requestId"`
-		ServerId  McpServerAcpId              `json:"serverId"`
+		Meta       Meta                        `json:"_meta,omitempty"`
+		Method     string                      `json:"method"`
+		Params     *map[string]json.RawMessage `json:"params,omitempty"`
+		RequestId  UnstableMcpRequestId        `json:"requestId"`
+		ServerId   McpServerAcpId              `json:"serverId"`
+		SessionId  *SessionId                  `json:"sessionId,omitempty"`
+		ToolCallId *ToolCallId                 `json:"toolCallId,omitempty"`
 	}
 	return json.Marshal(wire{
-		Meta:      a.Meta,
-		Method:    a.Method,
-		Params:    nilIf(a.Params == nil, &a.Params),
-		RequestId: a.RequestId,
-		ServerId:  a.ServerId,
+		Meta:       a.Meta,
+		Method:     a.Method,
+		Params:     nilIf(a.Params == nil, &a.Params),
+		RequestId:  a.RequestId,
+		ServerId:   a.ServerId,
+		SessionId:  a.SessionId,
+		ToolCallId: a.ToolCallId,
 	})
 }
 
@@ -21423,16 +22385,18 @@ func (v *UnstableMessageMcpRequest) UnmarshalJSON(b []byte) error {
 	type plain UnstableMessageMcpRequest
 	type UnstableMessageMcpRequest struct {
 		*plain
-		Meta json.RawMessage `json:"_meta"`
+		Meta       json.RawMessage `json:"_meta"`
+		ToolCallId json.RawMessage `json:"toolCallId"`
 	}
 	raw := UnstableMessageMcpRequest{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "method", "params", "requestId", "serverId"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "method", "params", "requestId", "serverId", "sessionId", "toolCallId"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
+	decodeLenient(raw.ToolCallId, &v.ToolCallId)
 	if maybeAbsent(&v.Method) || maybeAbsent(&v.RequestId) || maybeAbsent(&v.ServerId) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.Method, "method", false); err != nil {
@@ -21945,77 +22909,118 @@ type UnstableProxySuccessorResponse = json.RawMessage
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Request parameters for 'session/options', which returns the config options a session
-// would start with, without creating or resuming a session.
+// One measurement of a quota pool, such as a 5-hour window, a weekly window, a balance,
+// or a spend cap.
 //
-// Only available if the Agent supports the 'sessionCapabilities.options' capability.
-//
-// 'session/options' MUST NOT create or resume a session, send 'session/update'
-// notifications, add an entry to 'session/list', or change an existing session. Agents
-// SHOULD NOT connect to MCP servers to answer it. Agents MAY start their runtime to resolve
-// the options. The rules above still hold for it.
-type UnstableSessionOptionsRequest struct {
+// Every value is optional. Agents report what their provider reports, and MUST NOT make
+// up a value that the provider did not report.
+type UnstableQuotaMeter struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
 	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
-	// Additional workspace roots to resolve options for. Each path MUST be absolute.
+	// Human-readable name for the meter, suitable for display on its own as plain text,
+	// for example '5-hour limit'.
 	//
-	// Optional. Omitted and 'null' are equivalent to an empty list.
-	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
-	// The working directory to resolve options for. Must be an absolute path.
-	Cwd string `json:"cwd"`
-	// The session to resolve options for.
+	// Optional. Omitted and 'null' are equivalent and mean no label is reported.
+	Label *string `json:"label,omitempty"`
+	// Size of the limit, in 'unit'.
 	//
-	// Optional. Omitted and 'null' are equivalent and mean a new session. When present,
-	// the Agent returns what 'session/load' or 'session/resume' with the same 'cwd' and
-	// 'additionalDirectories' would return, with the same 'cwd' rules. A session the
-	// Agent does not know gets '-32002'.
-	// Clients MUST only send this when the Agent supports 'session/load' ('loadSession')
-	// or 'session/resume' ('sessionCapabilities.resume').
-	SessionId *SessionId `json:"sessionId,omitempty"`
+	// Optional. Omitted and 'null' are equivalent and mean no limit is reported.
+	// Neither means that the meter is unlimited.
+	Limit *float64 `json:"limit,omitempty"`
+	// Identifies the meter. Unique within its pool.
+	//
+	// The Agent chooses the value and keeps it stable, as it does for the pool
+	// identifier. Clients do not interpret it.
+	MeterId UnstableQuotaMeterId `json:"meterId"`
+	// Amount left, in 'unit', for example a balance.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no remaining amount is reported.
+	Remaining *float64 `json:"remaining,omitempty"`
+	// RFC 3339 timestamp of when the window or period resets.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no reset time is reported.
+	ResetsAt *string `json:"resetsAt,omitempty"`
+	// How close the meter is to its limit, as judged by the Agent or its provider.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no status is reported.
+	Status *UnstableQuotaMeterStatus `json:"status,omitempty"`
+	// Unit of 'used', 'limit', and 'remaining': an ISO 4217 currency code (three uppercase
+	// letters, such as 'USD'), or another unit in lowercase, such as 'requests', 'tokens',
+	// or 'credits'. A currency amount is in the currency's main unit, for example '12.5'
+	// with 'USD'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the provider did not report a
+	// unit. Agents MUST NOT guess a unit that the provider did not report.
+	Unit *string `json:"unit,omitempty"`
+	// Amount used in the current window or period, in 'unit'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no used amount is reported.
+	Used *float64 `json:"used,omitempty"`
+	// Percentage of the limit that is used, from 0 to 100. The value can be above 100
+	// when the provider reports usage over the limit.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no percentage is reported.
+	UsedPercent *float64 `json:"usedPercent,omitempty"`
+	// Length of the window or period as an ISO 8601 duration, such as 'PT5H', 'P7D', or
+	// 'P1M'. Agents SHOULD send it whenever the provider reports the length.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no length is reported.
+	Window *string `json:"window,omitempty"`
 }
 
-func (v *UnstableSessionOptionsRequest) UnmarshalJSON(b []byte) error {
+func (v *UnstableQuotaMeter) UnmarshalJSON(b []byte) error {
 	if tryFast(v, b) {
 		return nil
 	}
-	var fresh UnstableSessionOptionsRequest
-	v.Cwd = fresh.Cwd
-	type plain UnstableSessionOptionsRequest
-	type UnstableSessionOptionsRequest struct {
+	var fresh UnstableQuotaMeter
+	v.MeterId = fresh.MeterId
+	type plain UnstableQuotaMeter
+	type UnstableQuotaMeter struct {
 		*plain
-		Meta                  json.RawMessage `json:"_meta"`
-		AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
+		Meta        json.RawMessage `json:"_meta"`
+		Label       json.RawMessage `json:"label"`
+		Limit       json.RawMessage `json:"limit"`
+		Remaining   json.RawMessage `json:"remaining"`
+		ResetsAt    json.RawMessage `json:"resetsAt"`
+		Status      json.RawMessage `json:"status"`
+		Unit        json.RawMessage `json:"unit"`
+		Used        json.RawMessage `json:"used"`
+		UsedPercent json.RawMessage `json:"usedPercent"`
+		Window      json.RawMessage `json:"window"`
 	}
-	raw := UnstableSessionOptionsRequest{plain: (*plain)(v)}
+	raw := UnstableQuotaMeter{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "additionalDirectories", "cwd", "sessionId"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "label", "limit", "meterId", "remaining", "resetsAt", "status", "unit", "used", "usedPercent", "window"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	if err := rejectNullItems[string](raw.AdditionalDirectories); err != nil {
-		return propertyError(err, "UnstableSessionOptionsRequest", "additionalDirectories")
-	}
-	if _, err := decodeField(raw.AdditionalDirectories, &v.AdditionalDirectories); err != nil {
-		return propertyError(err, "UnstableSessionOptionsRequest", "additionalDirectories")
-	}
-	if maybeAbsent(&v.Cwd) {
+	decodeLenient(raw.Label, &v.Label)
+	decodeLenient(raw.Limit, &v.Limit)
+	decodeLenient(raw.Remaining, &v.Remaining)
+	decodeLenient(raw.ResetsAt, &v.ResetsAt)
+	decodeLenient(raw.Status, &v.Status)
+	decodeLenient(raw.Unit, &v.Unit)
+	decodeLenient(raw.Used, &v.Used)
+	decodeLenient(raw.UsedPercent, &v.UsedPercent)
+	decodeLenient(raw.Window, &v.Window)
+	if maybeAbsent(&v.MeterId) {
 		members := jsonMembers(b)
-		if err := requireMember(members, &v.Cwd, "cwd", false); err != nil {
-			return propertyError(err, "UnstableSessionOptionsRequest", "cwd")
+		if err := requireMember(members, &v.MeterId, "meterId", false); err != nil {
+			return propertyError(err, "UnstableQuotaMeter", "meterId")
 		}
 	}
 	return nil
 }
 
-func (v *UnstableSessionOptionsRequest) Validate() error {
-	if v.Cwd == "" {
-		return fmt.Errorf("cwd is required")
+func (v *UnstableQuotaMeter) Validate() error {
+	if v.MeterId == "" {
+		return fmt.Errorf("meterId is required")
 	}
 	return nil
 }
@@ -22024,72 +23029,344 @@ func (v *UnstableSessionOptionsRequest) Validate() error {
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Response from 'session/options'.
+// Typed identifier of a quota meter. It is unique within its pool.
+type UnstableQuotaMeterId string
+
+// **UNSTABLE**
 //
-// The result is a snapshot. The options a session actually starts with are the ones in
-// the session setup response.
+// This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Agents only return 'type: "boolean"' options when the Client advertises
-// 'sessionCapabilities.configOptions.boolean'.
-type UnstableSessionOptionsResponse struct {
+// How close a quota meter is to its limit.
+type UnstableQuotaMeterStatus string
+
+const (
+	// Within the limit.
+	UnstableQuotaMeterStatusOk UnstableQuotaMeterStatus = "ok"
+	// Close to the limit.
+	UnstableQuotaMeterStatusWarning UnstableQuotaMeterStatus = "warning"
+	// The limit has been reached.
+	UnstableQuotaMeterStatusExceeded UnstableQuotaMeterStatus = "exceeded"
+)
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// An allowance that usage counts against, such as a plan allowance, a per-model
+// allowance, a credit balance, or a budget for extra usage.
+type UnstableQuotaPool struct {
 	// The _meta property is reserved by ACP to allow clients and agents to attach additional
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
 	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
-	// The config options the session would start with, with the same rules as on
-	// 'NewSessionResponse'.
+	// Short plain-text description shown with the label, for example the reason the pool
+	// is unavailable.
 	//
-	// Optional. Omitted, 'null', or empty means no config options are advertised.
-	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
-	// The mode state the session would start with, if the Agent supports modes.
+	// Optional. Omitted and 'null' are equivalent and mean no description is reported.
+	Description *string `json:"description,omitempty"`
+	// Human-readable name for the pool, suitable for display on its own as plain text,
+	// for example 'Plan usage'.
 	//
-	// See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/v1/draft/session-modes)
-	Modes *SessionModeState `json:"modes,omitempty"`
+	// Optional. Omitted and 'null' are equivalent and mean no label is reported.
+	Label *string `json:"label,omitempty"`
+	// The measurements of this pool, in display order.
+	//
+	// Required. The list can be empty, for example for a pool that is not enabled.
+	Meters []UnstableQuotaMeter `json:"meters"`
+	// Identifies the pool. Unique within the snapshot.
+	//
+	// The Agent chooses the value and SHOULD keep it the same across snapshots and
+	// connections. Clients do not interpret it.
+	PoolId UnstableQuotaPoolId `json:"poolId"`
+	// Whether the pool can be used now.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent does not know.
+	// Clients MUST treat values they do not recognize as 'unavailable'.
+	State *UnstableQuotaPoolState `json:"state,omitempty"`
+	// Absolute URL of a page where the user can see the pool's usage or manage its limits,
+	// for example the provider's usage settings.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean no page is reported.
+	Url *string `json:"url,omitempty"`
 }
 
-func (v UnstableSessionOptionsResponse) MarshalJSON() ([]byte, error) {
-	type Alias UnstableSessionOptionsResponse
+func (v UnstableQuotaPool) MarshalJSON() ([]byte, error) {
+	type Alias UnstableQuotaPool
 	var a Alias
 	a = Alias(v)
-	type wire struct {
-		Meta          Meta                   `json:"_meta,omitempty"`
-		ConfigOptions *[]SessionConfigOption `json:"configOptions,omitempty"`
-		Modes         *SessionModeState      `json:"modes,omitempty"`
+	if a.Meters == nil {
+		json.Unmarshal([]byte("[]"), &a.Meters)
 	}
-	return json.Marshal(wire{
-		ConfigOptions: nilIf(a.ConfigOptions == nil, &a.ConfigOptions),
-		Meta:          a.Meta,
-		Modes:         a.Modes,
-	})
+	return json.Marshal(a)
 }
 
-func (v *UnstableSessionOptionsResponse) UnmarshalJSON(b []byte) error {
+func (v *UnstableQuotaPool) UnmarshalJSON(b []byte) error {
 	if tryFast(v, b) {
 		return nil
 	}
-	type plain UnstableSessionOptionsResponse
-	type UnstableSessionOptionsResponse struct {
+	var fresh UnstableQuotaPool
+	v.Meters = fresh.Meters
+	v.PoolId = fresh.PoolId
+	type plain UnstableQuotaPool
+	type UnstableQuotaPool struct {
 		*plain
-		Meta          json.RawMessage `json:"_meta"`
-		ConfigOptions json.RawMessage `json:"configOptions"`
-		Modes         json.RawMessage `json:"modes"`
+		Meta        json.RawMessage `json:"_meta"`
+		Description json.RawMessage `json:"description"`
+		Label       json.RawMessage `json:"label"`
+		Meters      json.RawMessage `json:"meters"`
+		State       json.RawMessage `json:"state"`
+		Url         json.RawMessage `json:"url"`
 	}
-	raw := UnstableSessionOptionsResponse{plain: (*plain)(v)}
+	raw := UnstableQuotaPool{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "configOptions", "modes"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "description", "label", "meters", "poolId", "state", "url"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
-	decodeLenientItems(raw.ConfigOptions, &v.ConfigOptions, shapeSessionConfigOption)
-	decodeLenient(raw.Modes, &v.Modes, shapeSessionModeState)
+	decodeLenient(raw.Description, &v.Description)
+	decodeLenient(raw.Label, &v.Label)
+	if !decodeLenientItems(raw.Meters, &v.Meters, shapeUnstableQuotaMeter) && raw.Meters != nil {
+		setDefault(&v.Meters, "[]")
+	}
+	decodeLenient(raw.State, &v.State)
+	decodeLenient(raw.Url, &v.Url)
+	if maybeAbsent(&v.Meters) || maybeAbsent(&v.PoolId) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Meters, "meters", true); err != nil {
+			return propertyError(err, "UnstableQuotaPool", "meters")
+		}
+		if err := requireMember(members, &v.PoolId, "poolId", false); err != nil {
+			return propertyError(err, "UnstableQuotaPool", "poolId")
+		}
+	}
 	return nil
 }
 
-func (v *UnstableSessionOptionsResponse) Validate() error {
+func (v *UnstableQuotaPool) Validate() error {
+	if v.Meters == nil {
+		return fmt.Errorf("meters is required")
+	}
+	if v.PoolId == "" {
+		return fmt.Errorf("poolId is required")
+	}
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Typed identifier of a quota pool.
+type UnstableQuotaPoolId string
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Whether a quota pool can be used.
+type UnstableQuotaPoolState string
+
+const (
+	// The pool can be used.
+	UnstableQuotaPoolStateAvailable UnstableQuotaPoolState = "available"
+	// A limit of the pool has been reached, or its balance is used up.
+	UnstableQuotaPoolStateExhausted UnstableQuotaPoolState = "exhausted"
+	// The pool cannot be used for another reason, such as a setting or a policy.
+	UnstableQuotaPoolStateUnavailable UnstableQuotaPoolState = "unavailable"
+)
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Request parameters for the 'quota/status' method.
+//
+// Asks the Agent for a snapshot of every quota pool it knows about for the accounts it
+// uses. The request names no session, so Clients can send it at any time after
+// 'initialize'.
+type UnstableQuotaStatusRequest struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+}
+
+func (v *UnstableQuotaStatusRequest) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	type plain UnstableQuotaStatusRequest
+	type UnstableQuotaStatusRequest struct {
+		*plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw := UnstableQuotaStatusRequest{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	return nil
+}
+
+func (v *UnstableQuotaStatusRequest) Validate() error {
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Response to the 'quota/status' method.
+//
+// A snapshot of the quota of the accounts the Agent uses. It replaces the snapshot the
+// Client holds.
+type UnstableQuotaStatusResponse struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// Every quota pool the Agent knows about, in display order.
+	//
+	// Required. An empty list means the Agent has no quota data for the accounts it uses.
+	Pools []UnstableQuotaPool `json:"pools"`
+}
+
+func (v UnstableQuotaStatusResponse) MarshalJSON() ([]byte, error) {
+	type Alias UnstableQuotaStatusResponse
+	var a Alias
+	a = Alias(v)
+	if a.Pools == nil {
+		json.Unmarshal([]byte("[]"), &a.Pools)
+	}
+	return json.Marshal(a)
+}
+
+func (v *UnstableQuotaStatusResponse) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh UnstableQuotaStatusResponse
+	v.Pools = fresh.Pools
+	type plain UnstableQuotaStatusResponse
+	type UnstableQuotaStatusResponse struct {
+		*plain
+		Meta  json.RawMessage `json:"_meta"`
+		Pools json.RawMessage `json:"pools"`
+	}
+	raw := UnstableQuotaStatusResponse{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "pools"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if !decodeLenientItems(raw.Pools, &v.Pools, shapeUnstableQuotaPool) && raw.Pools != nil {
+		setDefault(&v.Pools, "[]")
+	}
+	if maybeAbsent(&v.Pools) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Pools, "pools", true); err != nil {
+			return propertyError(err, "UnstableQuotaStatusResponse", "pools")
+		}
+	}
+	return nil
+}
+
+func (v *UnstableQuotaStatusResponse) Validate() error {
+	if v.Pools == nil {
+		return fmt.Errorf("pools is required")
+	}
+	return nil
+}
+
+// **UNSTABLE**
+//
+// This capability is not part of the spec yet, and may be removed or changed at any point.
+//
+// Notification the Agent sends when its quota data changes.
+//
+// Each notification has the same fields as a 'quota/status' result. It is a
+// complete snapshot that replaces the quota data the Client holds for the
+// whole connection.
+//
+// Agents that advertise 'quota' MAY send 'quota/status_update' at any time
+// after 'initialize'.
+//
+// The Agent SHOULD NOT send 'quota/status_update' if it would repeat the
+// previous quota snapshot. The previous snapshot is the 'quota/status'
+// result or 'quota/status_update' notification the Agent sent most recently
+// on the same connection.
+type UnstableQuotaStatusUpdateNotification struct {
+	// The _meta property is reserved by ACP to allow clients and agents to attach additional
+	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
+	// these keys.
+	//
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+	Meta Meta `json:"_meta,omitempty"`
+	// Every quota pool the Agent knows about, in display order.
+	//
+	// Required. An empty list means the Agent has no quota data for the accounts it uses.
+	Pools []UnstableQuotaPool `json:"pools"`
+}
+
+func (v UnstableQuotaStatusUpdateNotification) MarshalJSON() ([]byte, error) {
+	type Alias UnstableQuotaStatusUpdateNotification
+	var a Alias
+	a = Alias(v)
+	if a.Pools == nil {
+		json.Unmarshal([]byte("[]"), &a.Pools)
+	}
+	return json.Marshal(a)
+}
+
+func (v *UnstableQuotaStatusUpdateNotification) UnmarshalJSON(b []byte) error {
+	if tryFast(v, b) {
+		return nil
+	}
+	var fresh UnstableQuotaStatusUpdateNotification
+	v.Pools = fresh.Pools
+	type plain UnstableQuotaStatusUpdateNotification
+	type UnstableQuotaStatusUpdateNotification struct {
+		*plain
+		Meta  json.RawMessage `json:"_meta"`
+		Pools json.RawMessage `json:"pools"`
+	}
+	raw := UnstableQuotaStatusUpdateNotification{plain: (*plain)(v)}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return plainFieldError(err)
+	}
+	if err := rejectDuplicateMembers(b, v, "_meta", "pools"); err != nil {
+		return err
+	}
+	decodeLenient(raw.Meta, &v.Meta)
+	if !decodeLenientItems(raw.Pools, &v.Pools, shapeUnstableQuotaPool) && raw.Pools != nil {
+		setDefault(&v.Pools, "[]")
+	}
+	if maybeAbsent(&v.Pools) {
+		members := jsonMembers(b)
+		if err := requireMember(members, &v.Pools, "pools", true); err != nil {
+			return propertyError(err, "UnstableQuotaStatusUpdateNotification", "pools")
+		}
+	}
+	return nil
+}
+
+func (v *UnstableQuotaStatusUpdateNotification) Validate() error {
+	if v.Pools == nil {
+		return fmt.Errorf("pools is required")
+	}
 	return nil
 }
 
@@ -22350,133 +23627,6 @@ func (v *UnstableSetProviderResponse) Validate() error {
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Request parameters for setting the title of a session.
-//
-// Only available if the Agent supports the 'sessionCapabilities.title' capability.
-//
-// The session does not need to be active on the connection. Any session the Agent would
-// return from 'session/list' can be retitled. A session that does not exist gets '-32002'.
-//
-// The Agent responds only after it has stored the title. After a successful response, the
-// Agent SHOULD NOT replace the title with one it generates automatically.
-type UnstableSetSessionTitleRequest struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-	// The ID of the session to retitle.
-	SessionId SessionId `json:"sessionId"`
-	// The new title for the session.
-	//
-	// Required and non-null. Omission and explicit 'null' are both invalid. The Agent MAY
-	// normalize the title before storing it, for example by trimming whitespace or
-	// truncating it. The Agent rejects a title that fails its validation, including one
-	// that is empty after normalization, with '-32602'.
-	Title string `json:"title"`
-}
-
-func (v *UnstableSetSessionTitleRequest) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	var fresh UnstableSetSessionTitleRequest
-	v.SessionId = fresh.SessionId
-	v.Title = fresh.Title
-	type plain UnstableSetSessionTitleRequest
-	type UnstableSetSessionTitleRequest struct {
-		*plain
-		Meta json.RawMessage `json:"_meta"`
-	}
-	raw := UnstableSetSessionTitleRequest{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "sessionId", "title"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	if maybeAbsent(&v.SessionId) || maybeAbsent(&v.Title) {
-		members := jsonMembers(b)
-		if err := requireMember(members, &v.SessionId, "sessionId", false); err != nil {
-			return propertyError(err, "UnstableSetSessionTitleRequest", "sessionId")
-		}
-		if err := requireMember(members, &v.Title, "title", false); err != nil {
-			return propertyError(err, "UnstableSetSessionTitleRequest", "title")
-		}
-	}
-	return nil
-}
-
-func (v *UnstableSetSessionTitleRequest) Validate() error {
-	if v.SessionId == "" {
-		return fmt.Errorf("sessionId is required")
-	}
-	if v.Title == "" {
-		return fmt.Errorf("title is required")
-	}
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
-// Response from setting the title of a session.
-type UnstableSetSessionTitleResponse struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
-	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
-	Meta Meta `json:"_meta,omitempty"`
-	// The title the Agent stored.
-	//
-	// This differs from the requested title if the Agent normalized it. Clients SHOULD
-	// display this value rather than the one they sent.
-	Title string `json:"title"`
-}
-
-func (v *UnstableSetSessionTitleResponse) UnmarshalJSON(b []byte) error {
-	if tryFast(v, b) {
-		return nil
-	}
-	var fresh UnstableSetSessionTitleResponse
-	v.Title = fresh.Title
-	type plain UnstableSetSessionTitleResponse
-	type UnstableSetSessionTitleResponse struct {
-		*plain
-		Meta json.RawMessage `json:"_meta"`
-	}
-	raw := UnstableSetSessionTitleResponse{plain: (*plain)(v)}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return plainFieldError(err)
-	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "title"); err != nil {
-		return err
-	}
-	decodeLenient(raw.Meta, &v.Meta)
-	if maybeAbsent(&v.Title) {
-		members := jsonMembers(b)
-		if err := requireMember(members, &v.Title, "title", false); err != nil {
-			return propertyError(err, "UnstableSetSessionTitleResponse", "title")
-		}
-	}
-	return nil
-}
-
-func (v *UnstableSetSessionTitleResponse) Validate() error {
-	if v.Title == "" {
-		return fmt.Errorf("title is required")
-	}
-	return nil
-}
-
-// **UNSTABLE**
-//
-// This capability is not part of the spec yet, and may be removed or changed at any point.
-//
 // Request parameters for unarchiving a session.
 //
 // Only available if the Agent supports the 'sessionCapabilities.archive' capability.
@@ -22614,25 +23764,49 @@ func (v *UnstructuredCommandInput) UnmarshalJSON(b []byte) error {
 //
 // This capability is not part of the spec yet, and may be removed or changed at any point.
 //
-// Token usage information for a prompt turn.
+// Token counts.
+//
+// 'totalTokens' is the only required count. Every other count is a part of a larger
+// one. 'inputTokens' and 'outputTokens' are parts of 'totalTokens', the two cache
+// counts are parts of 'inputTokens', and 'thoughtTokens' is a part of 'outputTokens'.
+// A count includes its parts whether or not the Agent sends them.
+//
+// Tokens of every kind count toward these fields, including image and audio tokens.
+//
+// See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
 type Usage struct {
-	// The _meta property is reserved by ACP to allow clients and agents to attach additional
-	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
-	// these keys.
+	// The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+	// metadata to their interactions. Omitted and 'null' are equivalent and mean no metadata.
+	// Implementations MUST NOT assign meaning to keys they do not recognize.
 	//
 	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
-	// Total cache read tokens.
+	// Input tokens read from the prompt cache. Part of 'inputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
 	CachedReadTokens *uint64 `json:"cachedReadTokens,omitempty"`
-	// Total cache write tokens.
+	// Input tokens written to the prompt cache. Part of 'inputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
 	CachedWriteTokens *uint64 `json:"cachedWriteTokens,omitempty"`
-	// Total input tokens across all turns.
-	InputTokens uint64 `json:"inputTokens"`
-	// Total output tokens across all turns.
-	OutputTokens uint64 `json:"outputTokens"`
-	// Total thought/reasoning tokens
+	// All input tokens, including cached input. Part of 'totalTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	// Agents SHOULD send it when they know it.
+	InputTokens *uint64 `json:"inputTokens,omitempty"`
+	// All generated tokens, including reasoning. Part of 'totalTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
+	// Agents SHOULD send it when they know it.
+	OutputTokens *uint64 `json:"outputTokens,omitempty"`
+	// Output tokens spent on thoughts or reasoning. Part of 'outputTokens'.
+	//
+	// Optional. Omitted and 'null' are equivalent and mean the Agent is not reporting this count.
 	ThoughtTokens *uint64 `json:"thoughtTokens,omitempty"`
-	// Sum of all token types across session.
+	// All tokens processed: input plus output.
+	//
+	// Required and non-null. An Agent that sends both 'inputTokens' and 'outputTokens'
+	// MUST send a 'totalTokens' equal to their sum.
 	TotalTokens uint64 `json:"totalTokens"`
 }
 
@@ -22641,8 +23815,6 @@ func (v *Usage) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	var fresh Usage
-	v.InputTokens = fresh.InputTokens
-	v.OutputTokens = fresh.OutputTokens
 	v.TotalTokens = fresh.TotalTokens
 	type plain Usage
 	type Usage struct {
@@ -22650,6 +23822,8 @@ func (v *Usage) UnmarshalJSON(b []byte) error {
 		Meta              json.RawMessage `json:"_meta"`
 		CachedReadTokens  json.RawMessage `json:"cachedReadTokens"`
 		CachedWriteTokens json.RawMessage `json:"cachedWriteTokens"`
+		InputTokens       json.RawMessage `json:"inputTokens"`
+		OutputTokens      json.RawMessage `json:"outputTokens"`
 		ThoughtTokens     json.RawMessage `json:"thoughtTokens"`
 	}
 	raw := Usage{plain: (*plain)(v)}
@@ -22662,15 +23836,11 @@ func (v *Usage) UnmarshalJSON(b []byte) error {
 	decodeLenient(raw.Meta, &v.Meta)
 	decodeLenient(raw.CachedReadTokens, &v.CachedReadTokens)
 	decodeLenient(raw.CachedWriteTokens, &v.CachedWriteTokens)
+	decodeLenient(raw.InputTokens, &v.InputTokens)
+	decodeLenient(raw.OutputTokens, &v.OutputTokens)
 	decodeLenient(raw.ThoughtTokens, &v.ThoughtTokens)
-	if maybeAbsent(&v.InputTokens) || maybeAbsent(&v.OutputTokens) || maybeAbsent(&v.TotalTokens) {
+	if maybeAbsent(&v.TotalTokens) {
 		members := jsonMembers(b)
-		if err := requireMember(members, &v.InputTokens, "inputTokens", false); err != nil {
-			return propertyError(err, "Usage", "inputTokens")
-		}
-		if err := requireMember(members, &v.OutputTokens, "outputTokens", false); err != nil {
-			return propertyError(err, "Usage", "outputTokens")
-		}
 		if err := requireMember(members, &v.TotalTokens, "totalTokens", false); err != nil {
 			return propertyError(err, "Usage", "totalTokens")
 		}
@@ -22684,14 +23854,38 @@ type UsageUpdate struct {
 	// metadata to their interactions. Implementations MUST NOT make assumptions about values at
 	// these keys.
 	//
-	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+	// See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
 	Meta Meta `json:"_meta,omitempty"`
 	// Cumulative session cost (optional).
 	Cost *Cost `json:"cost,omitempty"`
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Running total of tokens for the session and its subagents.
+	//
+	// Omitted leaves the last reported total unchanged. 'null' clears it. A value replaces it
+	// as a whole.
+	CumulativeUsage Patch[CumulativeUsage] `json:"cumulativeUsage"`
 	// Total context window size in tokens.
 	Size uint64 `json:"size"`
 	// Tokens currently in context.
 	Used uint64 `json:"used"`
+}
+
+func (v UsageUpdate) MarshalJSON() ([]byte, error) {
+	type Alias UsageUpdate
+	var a Alias
+	a = Alias(v)
+	type base Alias
+	type wire struct {
+		base
+		CumulativeUsage *Patch[CumulativeUsage] `json:"cumulativeUsage,omitempty"`
+	}
+	return json.Marshal(wire{
+		CumulativeUsage: a.CumulativeUsage.orNil(),
+		base:            base(a),
+	})
 }
 
 func (v *UsageUpdate) UnmarshalJSON(b []byte) error {
@@ -22704,18 +23898,20 @@ func (v *UsageUpdate) UnmarshalJSON(b []byte) error {
 	type plain UsageUpdate
 	type UsageUpdate struct {
 		*plain
-		Meta json.RawMessage `json:"_meta"`
-		Cost json.RawMessage `json:"cost"`
+		Meta            json.RawMessage `json:"_meta"`
+		Cost            json.RawMessage `json:"cost"`
+		CumulativeUsage json.RawMessage `json:"cumulativeUsage"`
 	}
 	raw := UsageUpdate{plain: (*plain)(v)}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return plainFieldError(err)
 	}
-	if err := rejectDuplicateMembers(b, v, "_meta", "cost", "size", "used"); err != nil {
+	if err := rejectDuplicateMembers(b, v, "_meta", "cost", "cumulativeUsage", "size", "used"); err != nil {
 		return err
 	}
 	decodeLenient(raw.Meta, &v.Meta)
 	decodeLenient(raw.Cost, &v.Cost, shapeCost)
+	decodePatch(raw.CumulativeUsage, &v.CumulativeUsage, shapeCumulativeUsage)
 	if maybeAbsent(&v.Size) || maybeAbsent(&v.Used) {
 		members := jsonMembers(b)
 		if err := requireMember(members, &v.Size, "size", false); err != nil {
@@ -22967,7 +24163,7 @@ type Agent interface {
 	ListSessions(ctx context.Context, params ListSessionsRequest) (ListSessionsResponse, error)
 	// Request parameters for creating a new session.
 	//
-	// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/draft/session-setup#creating-a-session)
+	// See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/session-setup#creating-a-session)
 	NewSession(ctx context.Context, params NewSessionRequest) (NewSessionResponse, error)
 	// Request parameters for sending a user prompt to the agent.
 	//
@@ -22988,20 +24184,21 @@ type Agent interface {
 	SetSessionMode(ctx context.Context, params SetSessionModeRequest) (SetSessionModeResponse, error)
 }
 
-// AgentUnstableAuthStatus is the optional interface for the agent method "auth/status".
+// AgentAuthStatus is the optional interface for the agent method "auth/status".
 // When the agent does not implement it, [AgentSideConnection] answers "auth/status" with -32601 (method not found).
-type AgentUnstableAuthStatus interface {
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
+type AgentAuthStatus interface {
 	// Request parameters for the 'auth/status' method.
 	//
-	// Queries the agent's current authentication state without changing it.
+	// Asks the Agent for its current authentication status. The request has no
+	// parameters of its own.
 	//
-	// Agents MUST NOT reject it with 'auth_required' ('-32000'), since Clients call it to learn
-	// whether authentication is required.
-	UnstableAuthStatus(ctx context.Context, params UnstableAuthStatusRequest) (UnstableAuthStatusResponse, error)
+	// Clients MUST NOT call this method unless the Agent advertises the 'auth.status'
+	// capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+	// reject it with '-32000' (Authentication required), because Clients call it to
+	// learn whether authentication is required.
+	//
+	// See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+	AuthStatus(ctx context.Context, params AuthStatusRequest) (AuthStatusResponse, error)
 }
 
 // AgentUnstableMessageMcp is the optional interface for the agent method "mcp/message".
@@ -23053,6 +24250,21 @@ type AgentUnstableSetProvider interface {
 	UnstableSetProvider(ctx context.Context, params UnstableSetProviderRequest) (UnstableSetProviderResponse, error)
 }
 
+// AgentUnstableQuotaStatus is the optional interface for the agent method "quota/status".
+// When the agent does not implement it, [AgentSideConnection] answers "quota/status" with -32601 (method not found).
+type AgentUnstableQuotaStatus interface {
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Request parameters for the 'quota/status' method.
+	//
+	// Asks the Agent for a snapshot of every quota pool it knows about for the accounts it
+	// uses. The request names no session, so Clients can send it at any time after
+	// 'initialize'.
+	UnstableQuotaStatus(ctx context.Context, params UnstableQuotaStatusRequest) (UnstableQuotaStatusResponse, error)
+}
+
 // AgentUnstableArchiveSession is the optional interface for the agent method "session/archive".
 // When the agent does not implement it, [AgentSideConnection] answers "session/archive" with -32601 (method not found).
 type AgentUnstableArchiveSession interface {
@@ -23078,12 +24290,15 @@ type AgentUnstableForkSession interface {
 	//
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
-	// Request parameters for forking an existing session.
+	// Parameters for [forking a session](https://agentclientprotocol.com/protocol/v1/draft/session-fork)
+	// with an Agent that advertises 'sessionCapabilities.fork'.
 	//
-	// Creates a new session based on the context of an existing one, allowing
-	// operations like generating summaries without affecting the original session's history.
+	// The new session starts with all of the source session's history before the
+	// fork point and nothing after it.
 	//
-	// Only available if the Agent supports the 'session.fork' capability.
+	// Forking leaves the source session and its cursors unchanged. The new
+	// session does not inherit those cursors. If the same 'cursorId' appears
+	// in both sessions, it identifies a separate cursor in each.
 	UnstableForkSession(ctx context.Context, params UnstableForkSessionRequest) (UnstableForkSessionResponse, error)
 }
 
@@ -23094,46 +24309,44 @@ type AgentLoader interface {
 	//
 	// Only available if the Agent supports the 'loadSession' capability.
 	//
-	// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/draft/session-setup#loading-sessions)
+	// See protocol docs: [Loading Sessions](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
 	LoadSession(ctx context.Context, params LoadSessionRequest) (LoadSessionResponse, error)
 }
 
-// AgentUnstableSessionOptions is the optional interface for the agent method "session/options".
+// AgentSessionOptions is the optional interface for the agent method "session/options".
 // When the agent does not implement it, [AgentSideConnection] answers "session/options" with -32601 (method not found).
-type AgentUnstableSessionOptions interface {
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
+type AgentSessionOptions interface {
 	// Request parameters for 'session/options', which returns the config options a session
-	// would start with, without creating or resuming a session.
+	// would start with, without creating or resuming it.
 	//
 	// Only available if the Agent supports the 'sessionCapabilities.options' capability.
 	//
-	// 'session/options' MUST NOT create or resume a session, send 'session/update'
-	// notifications, add an entry to 'session/list', or change an existing session. Agents
-	// SHOULD NOT connect to MCP servers to answer it. Agents MAY start their runtime to resolve
-	// the options. The rules above still hold for it.
-	UnstableSessionOptions(ctx context.Context, params UnstableSessionOptionsRequest) (UnstableSessionOptionsResponse, error)
+	// When it answers 'session/options', the Agent MUST NOT create or resume a session, send
+	// 'session/update' notifications, add an entry to 'session/list', or change an existing
+	// session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+	// options, and the same rules apply to that process.
+	//
+	// See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+	SessionOptions(ctx context.Context, params SessionOptionsRequest) (SessionOptionsResponse, error)
 }
 
-// AgentUnstableSetSessionTitle is the optional interface for the agent method "session/set_title".
+// AgentSetSessionTitle is the optional interface for the agent method "session/set_title".
 // When the agent does not implement it, [AgentSideConnection] answers "session/set_title" with -32601 (method not found).
-type AgentUnstableSetSessionTitle interface {
-	// **UNSTABLE**
-	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
-	//
+type AgentSetSessionTitle interface {
 	// Request parameters for setting the title of a session.
 	//
 	// Only available if the Agent supports the 'sessionCapabilities.title' capability.
 	//
-	// The session does not need to be active on the connection. Any session the Agent would
-	// return from 'session/list' can be retitled. A session that does not exist gets '-32002'.
+	// The Agent doesn't require the session to be active on this connection.
+	// If the session does not exist, the
+	// [recommended response](https://agentclientprotocol.com/protocol/v1/error#unknown-sessions)
+	// is '-32002' (Resource not found) with 'data.sessionId' set to 'params.sessionId'.
 	//
-	// The Agent responds only after it has stored the title. After a successful response, the
-	// Agent SHOULD NOT replace the title with one it generates automatically.
-	UnstableSetSessionTitle(ctx context.Context, params UnstableSetSessionTitleRequest) (UnstableSetSessionTitleResponse, error)
+	// The Agent returns success only after storing the title. It SHOULD NOT
+	// replace the stored title with one it generates.
+	//
+	// See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+	SetSessionTitle(ctx context.Context, params SetSessionTitleRequest) (SetSessionTitleResponse, error)
 }
 
 // AgentUnstableSessionStatus is the optional interface for the agent method "session/status".
@@ -23216,19 +24429,25 @@ type Client interface {
 	WaitForTerminalExit(ctx context.Context, params WaitForTerminalExitRequest) (WaitForTerminalExitResponse, error)
 }
 
-// ClientUnstableAuthStatusUpdate is the optional interface for the client method "auth/status_update".
+// ClientAuthStatusUpdate is the optional interface for the client method "auth/status_update".
 // When the client does not implement it, [ClientSideConnection] drops "auth/status_update" and logs a -32601 (method not found) error.
-type ClientUnstableAuthStatusUpdate interface {
-	// **UNSTABLE**
+type ClientAuthStatusUpdate interface {
+	// Notification the Agent sends when its authentication status changes.
 	//
-	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	// Each notification has the same fields as an 'auth/status' result. It is a
+	// complete snapshot that replaces the status the Client holds for the
+	// whole connection.
 	//
-	// Notification sent by the agent when its authentication status changes.
+	// Agents that advertise 'auth.status' MAY send 'auth/status_update' at any
+	// time after 'initialize'.
 	//
-	// Carries the same fields as the 'auth/status' response. Agents that advertise the
-	// 'auth.status' capability MAY send it at any time after 'initialize', and SHOULD only
-	// send it when the reported status differs from the last one sent on the connection.
-	UnstableAuthStatusUpdate(ctx context.Context, params UnstableAuthStatusUpdateNotification) error
+	// After the first snapshot, the Agent SHOULD send an update only if the new
+	// snapshot differs from the previous one. The previous snapshot is the
+	// 'auth/status' result or 'auth/status_update' notification the Agent sent
+	// most recently on the same connection.
+	//
+	// See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication#status-updates)
+	AuthStatusUpdate(ctx context.Context, params AuthStatusUpdateNotification) error
 }
 
 // ClientUnstableMessageMcp is the optional interface for the client method "mcp/message".
@@ -23239,12 +24458,44 @@ type ClientUnstableMessageMcp interface {
 	// This capability is not part of the spec yet, and may be removed or changed at any point.
 	//
 	// Request parameters for 'mcp/message'.
+	//
+	// 'sessionId' and 'toolCallId' name the session and tool call the request was
+	// sent for. Both are optional. The provider can use 'sessionId' to choose
+	// which session the request runs for, and 'toolCallId' to show the request
+	// with the tool call that the Agent reports. Neither field grants
+	// permission to run the request.
+	//
+	// See RFD: [MCP-over-ACP](https://agentclientprotocol.com/rfds/mcp-over-acp#session-and-tool-call-attribution)
 	UnstableMessageMcp(ctx context.Context, params UnstableMessageMcpRequest) (UnstableMessageMcpResponse, error)
+}
+
+// ClientUnstableQuotaStatusUpdate is the optional interface for the client method "quota/status_update".
+// When the client does not implement it, [ClientSideConnection] drops "quota/status_update" and logs a -32601 (method not found) error.
+type ClientUnstableQuotaStatusUpdate interface {
+	// **UNSTABLE**
+	//
+	// This capability is not part of the spec yet, and may be removed or changed at any point.
+	//
+	// Notification the Agent sends when its quota data changes.
+	//
+	// Each notification has the same fields as a 'quota/status' result. It is a
+	// complete snapshot that replaces the quota data the Client holds for the
+	// whole connection.
+	//
+	// Agents that advertise 'quota' MAY send 'quota/status_update' at any time
+	// after 'initialize'.
+	//
+	// The Agent SHOULD NOT send 'quota/status_update' if it would repeat the
+	// previous quota snapshot. The previous snapshot is the 'quota/status'
+	// result or 'quota/status_update' notification the Agent sent most recently
+	// on the same connection.
+	UnstableQuotaStatusUpdate(ctx context.Context, params UnstableQuotaStatusUpdateNotification) error
 }
 
 // The shapes that the lenient decoders check a value against. See shape.go.
 const (
 	shapeAudioContent shapeID = iota + 1
+	shapeAuthAccount
 	shapeAuthMethod
 	shapeAuthMethodAgent
 	shapeAuthMethodId
@@ -23255,6 +24506,8 @@ const (
 	shapeContent
 	shapeContentBlock
 	shapeCost
+	shapeCumulativeUsage
+	shapeCumulativeUsageModels
 	shapeDiff
 	shapeElicitationSchemaType
 	shapeEmbeddedResource
@@ -23265,6 +24518,7 @@ const (
 	shapeIdleStateUpdate
 	shapeImageContent
 	shapeImplementation
+	shapeModelUsage
 	shapePlanEntry
 	shapePlanEntryPriority
 	shapePlanEntryStatus
@@ -23297,7 +24551,10 @@ const (
 	shapeToolCallLocation
 	shapeToolCallStatus
 	shapeUnknownStateUpdate
-	shapeUnstableAuthAccount
+	shapeUnstableQuotaMeter
+	shapeUnstableQuotaMeterId
+	shapeUnstableQuotaPool
+	shapeUnstableQuotaPoolId
 	shapeUnstructuredCommandInput
 	shapeUsage
 )
@@ -23310,6 +24567,11 @@ var shapes = [...]shape{
 			"mimeType": {kinds: kindString},
 		},
 		required: []string{"data", "mimeType"},
+	},
+	shapeAuthAccount: {
+		kinds:    kindObject,
+		props:    map[string]*shape{"label": {kinds: kindString}},
+		required: []string{"label"},
 	},
 	shapeAuthMethod: {anyOf: []*shape{{
 		kinds: kindObject,
@@ -23415,6 +24677,15 @@ var shapes = [...]shape{
 			"currency": {kinds: kindString},
 		},
 		required: []string{"amount", "currency"},
+	},
+	shapeCumulativeUsage: {
+		kinds:    kindObject,
+		props:    map[string]*shape{"totalTokens": {kinds: kindInteger}},
+		required: []string{"totalTokens"},
+	},
+	shapeCumulativeUsageModels: {
+		items: &shape{ref: shapeModelUsage},
+		kinds: kindArray | kindNull,
 	},
 	shapeDiff: {
 		kinds: kindObject,
@@ -23553,6 +24824,14 @@ var shapes = [...]shape{
 			"version": {kinds: kindString},
 		},
 		required: []string{"name", "version"},
+	},
+	shapeModelUsage: {
+		kinds: kindObject,
+		props: map[string]*shape{
+			"model": {kinds: kindString},
+			"usage": {ref: shapeUsage},
+		},
+		required: []string{"model", "usage"},
 	},
 	shapePlanEntry: {
 		kinds: kindObject,
@@ -23801,24 +25080,27 @@ var shapes = [...]shape{
 	},
 	shapeToolCallStatus:     {values: []any{"pending", "in_progress", "completed", "failed"}},
 	shapeUnknownStateUpdate: {kinds: kindObject},
-	shapeUnstableAuthAccount: {
+	shapeUnstableQuotaMeter: {
 		kinds:    kindObject,
-		props:    map[string]*shape{"label": {kinds: kindString}},
-		required: []string{"label"},
+		props:    map[string]*shape{"meterId": {ref: shapeUnstableQuotaMeterId}},
+		required: []string{"meterId"},
 	},
+	shapeUnstableQuotaMeterId: {kinds: kindString},
+	shapeUnstableQuotaPool: {
+		kinds:    kindObject,
+		props:    map[string]*shape{"poolId": {ref: shapeUnstableQuotaPoolId}},
+		required: []string{"poolId", "meters"},
+	},
+	shapeUnstableQuotaPoolId: {kinds: kindString},
 	shapeUnstructuredCommandInput: {
 		kinds:    kindObject,
 		props:    map[string]*shape{"hint": {kinds: kindString}},
 		required: []string{"hint"},
 	},
 	shapeUsage: {
-		kinds: kindObject,
-		props: map[string]*shape{
-			"inputTokens":  {kinds: kindInteger},
-			"outputTokens": {kinds: kindInteger},
-			"totalTokens":  {kinds: kindInteger},
-		},
-		required: []string{"totalTokens", "inputTokens", "outputTokens"},
+		kinds:    kindObject,
+		props:    map[string]*shape{"totalTokens": {kinds: kindInteger}},
+		required: []string{"totalTokens"},
 	},
 }
 

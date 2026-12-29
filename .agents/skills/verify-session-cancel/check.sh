@@ -58,6 +58,9 @@ COVERED=(
 	"connection.go|func (c *Connection) notificationSeq("
 	"connection.go|func (c *Connection) messageArrival("
 	"connection.go|func (c *Connection) receive("
+	"connection_backpressure.go|func (c *Connection) waitForNotificationSlot("
+	"connection_backpressure.go|func (c *Connection) wakeNotificationReader("
+	"connection_async.go|func SendRequestAsync[T any](c *Connection,"
 	"connection.go|func (c *Connection) processNotifications("
 	"connection.go|func (c *Connection) handleInbound("
 	"connection.go|func SendRequest[T any](c *Connection,"
@@ -120,7 +123,7 @@ fingerprint() {
 	done
 }
 
-for f in agent.go agent_gen.go extensions.go connection.go; do
+for f in agent.go agent_gen.go extensions.go connection.go connection_async.go connection_backpressure.go; do
 	[ -f "$REPO/$f" ] || die "missing $REPO/$f"
 done
 
@@ -158,6 +161,7 @@ B_ext=$(need extensions.go "func (a *AgentSideConnection) handleWithExtensions("
 B_newc=$(need connection.go "func NewConnection(")
 B_hin=$(need connection.go "func (c *Connection) handleInbound(")
 B_send=$(need connection.go "func SendRequest[T any](c *Connection,")
+B_async=$(need connection_async.go "func SendRequestAsync[T any](c *Connection,")
 B_sendnr=$(need connection.go "func (c *Connection) SendRequestNoResult(")
 B_sent=$(need connection.go "func (r *sentRequest) wait(")
 B_resp=$(need connection.go "func (c *Connection) handleResponse(")
@@ -215,7 +219,7 @@ in_order "$B_recv" "watermark := c.lastEnqueuedNotificationSeq" "c.inboundMessag
 	"handlingRequest{conn: c, arrival: arrival}" "c.inflight[idKey] = cancel" "go func(" \
 	"delete(c.inflight, idKey)" "c.handleInbound(reqCtx, m)" ||
 	drift "receive no longer numbers each request and records it in flight before the request goroutine (ReceivePrompt, ReceiveAddsInflight, Exit)"
-in_order "$B_recv" "c.inboundMessages++" "c.lastEnqueuedNotificationSeq++" \
+in_order "$B_recv" "c.inboundMessages++" "c.waitForNotificationSlot()" "c.lastEnqueuedNotificationSeq++" \
 	"case c.notificationQueue <- queuedNotification{seq: seq, arrival: c.inboundMessages, msg: &m, size: size}:" ||
 	drift "receive no longer numbers and queues notifications (ReceiveNotification)"
 [ "$(grep -Fc "c.inboundMessages++" <<<"$B_recv")" = 2 ] ||
@@ -318,17 +322,17 @@ case "$(line_at "$B_prune" $((l_pdel - 1)))" in
 esac
 
 # InboundStopsAtPeerWait: a request from the peer starts while the running
-# notification handler waits on the peer. Both request paths count the wait.
-# Both write with sendRequest and wait in sentRequest.wait, which counts.
+# notification handler waits on the peer. Each request path counts the wait.
+# All write with sendRequest and wait in sentRequest.wait, which counts.
 peer_wait_count() { in_order "$1" "donePeerWait := c.startPeerWait(ctx)" "c.waitForResponse(ctx, pr, idKey)" "donePeerWait()"; }
-for b in "$B_send" "$B_sendnr"; do
+for b in "$B_send" "$B_sendnr" "$B_async"; do
 	in_order "$b" "sent, err := c.sendRequest(method, params, nil)" "sent.wait(ctx)" ||
-		drift "SendRequest or SendRequestNoResult no longer waits in sentRequest.wait (StartPeerNote, RunCancel)"
+		drift "a request helper no longer waits in sentRequest.wait (StartPeerNote, RunCancel)"
 done
 counted=0
-peer_wait_count "$B_sent" && counted=2
+peer_wait_count "$B_sent" && counted=3
 if has "$B_inb" "c.waitNotifications(ctx, watermark, true)"; then
-	if [ "$counted" = 2 ] && has "$B_wait" "!(stopAtPeerWait && c.peerWaits[c.completedNotificationSeq+1] > 0)" && has "$B_peer" "c.peerWaits[seq]++"; then
+	if [ "$counted" = 3 ] && has "$B_wait" "!(stopAtPeerWait && c.peerWaits[c.completedNotificationSeq+1] > 0)" && has "$B_peer" "c.peerWaits[seq]++"; then
 		InboundStopsAtPeerWait=TRUE
 	elif [ "$counted" = 0 ] && ! has "$B_wait" "c.peerWaits[" && ! has "$B_peer" "c.peerWaits[seq]++"; then
 		InboundStopsAtPeerWait=FALSE

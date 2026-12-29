@@ -66,8 +66,8 @@ func TestClientSideConnection_UnhandledOptionalNotification(t *testing.T) {
 	client := &clientFuncs{SessionUpdateFunc: func(context.Context, SessionNotification) error {
 		return errors.New("handler failed")
 	}}
-	if _, ok := any(client).(ClientUnstableAuthStatusUpdate); ok {
-		t.Fatal("test client must not implement ClientUnstableAuthStatusUpdate")
+	if _, ok := any(client).(ClientAuthStatusUpdate); ok {
+		t.Fatal("test client must not implement ClientAuthStatusUpdate")
 	}
 	logs := &logRecords{levels: map[string][]slog.Level{}}
 	conn := NewClientSideConnection(client, outW, inR)
@@ -86,6 +86,7 @@ func TestClientSideConnection_UnhandledOptionalNotification(t *testing.T) {
 
 	for _, line := range []string{
 		`{"jsonrpc":"2.0","method":"auth/status_update","params":{"state":"authenticated"}}`,
+		`{"jsonrpc":"2.0","method":"quota/status_update","params":{"pools":[]}}`,
 		`{"jsonrpc":"2.0","method":"_vendor/status","params":{}}`,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":5}}`,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}`,
@@ -108,8 +109,9 @@ func TestClientSideConnection_UnhandledOptionalNotification(t *testing.T) {
 	// The connection handles notifications in order, so once both
 	// session/update records are in, the earlier notifications are done.
 	want := map[string][]slog.Level{
-		ClientMethodAuthStatusUpdate: {slog.LevelDebug},
-		ClientMethodSessionUpdate:    {slog.LevelError, slog.LevelError},
+		ClientMethodQuotaStatusUpdate: {slog.LevelDebug},
+		ClientMethodAuthStatusUpdate:  {slog.LevelDebug},
+		ClientMethodSessionUpdate:     {slog.LevelError, slog.LevelError},
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for len(logs.snapshot()[ClientMethodSessionUpdate]) < 2 && time.Now().Before(deadline) {

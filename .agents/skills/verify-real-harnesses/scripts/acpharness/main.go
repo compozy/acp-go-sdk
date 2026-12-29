@@ -333,7 +333,7 @@ func (h *harness) finish() int {
 	var elicitations []elicitation
 	// A session reopened on a later connection reports the same cumulative
 	// usage again, so usage merges by session before it adds up.
-	usage := map[acp.SessionId]acp.Usage{}
+	usage := map[acp.SessionId]tokenTotals{}
 	other := map[string]float64{}
 	for _, a := range h.conns {
 		perms = append(perms, a.client.permissionsSince(0)...)

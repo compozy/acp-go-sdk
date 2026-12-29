@@ -92,6 +92,16 @@ Do this after every change to covered code, on purpose or not, and always after 
 
 ## Model to code
 
+`SendRequestAsync` writes before it returns. Its goroutine calls `sent.wait(ctx)` before it publishes the result.
+The model tracks result delivery. It permits a scheduling delay between the write and the wait.
+An already canceled call that exits before submission creates no request.
+
+The reader can wait for a queue slot before it increments `lastEnqueuedNotificationSeq`.
+Only that reader assigns arrival numbers. No later message can pass the waiting notification.
+The worker can dequeue during this interval. The peer wait or timer can end the wait with a full queue.
+The model permits these delays before the receive action. It abstracts the timer and wake mechanism.
+`TestConnectionBudget_Backpressure` covers the actual queue and the peer wait.
+
 The code column cites functions and the line that each step depends on. `check.sh` checks these lines (see the next section), and the coverage record pins them.
 
 | Action | Code |
@@ -100,7 +110,7 @@ The code column cites functions and the line that each step depends on. `check.s
 | `ReceiveAddsInflight` | `receive`: `c.inflight[idKey] = cancel` and `c.inflightArrivals[arrival] = struct{}{}` under `c.mu`, before `go func` |
 | `ReceiveNotification` | `receive`: `c.inboundMessages++`, then `c.lastEnqueuedNotificationSeq++` and the send of `queuedNotification{seq: seq, arrival: c.inboundMessages, msg: &m, size: size}` under `notifyMu`. A notification that does not fit the byte budget (`c.budget.holdNotification`) closes the connection before it takes an arrival. The close cancels the ctx of every running prompt, because each `reqCtx` derives from `c.ctx`. |
 | `RunCancel`, `RunCancelReq`, `DoCancel` | `processNotifications` runs the `AgentMethodSessionCancel` case with `handlingNotification{..., arrival: queued.arrival}`. A `cancelreq` runs the same case on its request goroutine after the barrier. The case calls `cancelPrompt` and then `a.agent.Cancel(ctx, p)`. `cancelPrompt` reads `messageArrival`, cancels and deletes the entry unless `pc.arrival > arrival`, records `a.sessionCancelledAt[sessionID] = arrival` only when it is later than the stored marker, and prunes. For a `cancelpeer` message, `Cancel` calls the client with that ctx, as in `StartPeerNote`. |
-| `StartPeerNote`, `ClientAnswers` | a handler that calls `CallExtension` (or any request) with its ctx, through `handleWithExtensions`: `SendRequest` or `SendRequestNoResult` writes with `sendRequest` and waits in `sentRequest.wait`, which calls `startPeerWait`, which counts `c.peerWaits[seq]++`, and its returned func ends the count |
+| `StartPeerNote`, `ClientAnswers` | a handler that calls `CallExtension` (or any request) with its ctx, through `handleWithExtensions`: `SendRequest`, `SendRequestAsync` or `SendRequestNoResult` writes with `sendRequest` and waits in `sentRequest.wait`, which calls `startPeerWait`, which counts `c.peerWaits[seq]++`, and its returned func ends the count |
 | `CompleteNotification` | `processNotifications`: `c.completedNotificationSeq = queued.seq` |
 | `PassBarrier` | `waitInboundBarrier`: `c.waitNotifications(ctx, watermark, true)`, whose loop also ends while `c.peerWaits[c.completedNotificationSeq+1] > 0` |
 | `Register` | the `AgentMethodSessionPrompt` case calls `registerPrompt`. It reads the prompt's `messageArrival`. When `a.sessionNewest[sessionID]` names a later arrival, it calls `cancel()` and returns. Otherwise it records `a.sessionNewest[sessionID] = arrival`, builds `pc := &promptCancel{...}`, calls `prev.cancel()`, stores `a.sessionCancels[sessionID] = pc`, checks the marker (`cancelledAt > arrival`), and prunes. |
@@ -123,7 +133,7 @@ The code column cites functions and the line that each step depends on. `check.s
 | `KeepNewerBy` | `registerPrompt`: `if newest, ok := a.sessionNewest[sessionID]; ok && hasArrival && newest > arrival {`, then `cancel()` and `return func() {}`, gives `newest`. No read of `sessionNewest` gives `never`. The model's `prev` value compares only with the registered entry. | `never`: `NewerPromptSurvives` in overlapping-prompts. `prev`: `OlderPromptEnds` there. |
 | `NewestDropsWhen` | `pruneCancelMarkers`: `if !ok \|\| oldest >= newest {` before `delete(a.sessionNewest, sessionID)`. No guard gives `always`. | `always`: `NewerPromptSurvives` in overlapping-prompts |
 | `CleanupChecksOwner` | the func that `registerPrompt` returns: `if a.sessionCancels[sessionID] == pc {` right before `delete(a.sessionCancels, sessionID)`. A bare delete after `defer a.mu.Unlock()` gives `FALSE`. | `FALSE`: `CancelReachesEarlierPrompts` in overlapping-prompts (#83) |
-| `InboundStopsAtPeerWait` | `waitInboundBarrier` passes `true`, the `waitNotifications` loop checks `c.peerWaits`, `startPeerWait` counts, and `sentRequest.wait`, where both `SendRequest` and `SendRequestNoResult` wait, calls `donePeerWait := c.startPeerWait(ctx)` before `waitForResponse`. A request function that no longer waits in `sentRequest.wait` gives DRIFT. | `FALSE` hides the release, so the peer-wait configs no longer reach the case that `CancelSkipsLaterPrompt` guards. Nothing fails, so read the facts on every run. |
+| `InboundStopsAtPeerWait` | `waitInboundBarrier` passes `true`, the `waitNotifications` loop checks `c.peerWaits`, `startPeerWait` counts, and `sentRequest.wait`, where all three request helpers wait, calls `donePeerWait := c.startPeerWait(ctx)` before `waitForResponse`. A request function that no longer waits in `sentRequest.wait` gives DRIFT. | `FALSE` hides the release, so the peer-wait configs no longer reach the case that `CancelSkipsLaterPrompt` guards. Nothing fails, so read the facts on every run. |
 
 `check.sh` also gives DRIFT when one of these shapes changes: `cancelPrompt` reads its arrival, then cancels and deletes `a.sessionCancels[sessionID]`, `messageArrival` reads the arrival from the `handlingRequest` or `handlingNotification` ctx value, `registerPrompt` reads the arrival, records `sessionNewest`, calls `prev.cancel()` and stores a `promptCancel`, `pruneCancelMarkers` scans `sessionNewest` against `oldestInflightArrival`, which returns the smallest in-flight arrival, both prune under `a.mu`, the func that `registerPrompt` returns deletes the entry under `a.mu`, the `session/cancel` case calls `cancelPrompt` before `Cancel`, the `session/prompt` case registers, calls `Prompt`, then calls `donePrompt()`, `receive` numbers every request and queued notification in `c.inboundMessages` (in exactly those two places), a request or notification over the connection's limits is rejected or closes the connection before `c.inboundMessages++`, records the in-flight request and its arrival before `go func`, and removes the arrival in the goroutine's defer, `processNotifications` puts the arrival into the handler ctx, `processNotifications` runs each handler with its seq and then completes it, `NewConnection` starts one `receive` and one `processNotifications`, `NewAgentSideConnection` dispatches through `handleWithExtensions`, which passes the handler ctx on, and `handleInbound` runs the handler with its ctx and then sends the response.
 
@@ -169,5 +179,7 @@ A pass covers the model within these bounds, not the whole SDK.
 - `agent_gen.go`: the `AgentMethodSessionCancel` and `AgentMethodSessionPrompt` cases (generated by `cmd/generate/internal/emit/dispatch.go`).
 - `extensions.go`: `AgentSideConnection.handleWithExtensions`.
 - `connection.go`: `NewConnection`, `notificationSeq`, `messageArrival`, `oldestInflightArrival`, `receive`, `handleResponse`, `processNotifications`, `handleInbound`, `SendRequest`, `SendRequestNoResult`, `sentRequest.wait`, `waitNotifications`, `waitInboundBarrier`, `startPeerWait`.
+- `connection_async.go` contains `SendRequestAsync`.
+- `connection_backpressure.go` contains `waitForNotificationSlot` and `wakeNotificationReader`.
 - Sync commit: the last commit that changed `fingerprint.txt`, which `git log -1 --format=%H -- .agents/skills/verify-session-cancel/fingerprint.txt` prints. The model was last confirmed to describe the covered code at that commit.
-- To see what changed since then: `git diff "$(git log -1 --format=%H -- .agents/skills/verify-session-cancel/fingerprint.txt)" -- agent.go agent_gen.go extensions.go connection.go`. `check.sh` exit 3 names the changed blocks.
+- To see what changed since then: `git diff "$(git log -1 --format=%H -- .agents/skills/verify-session-cancel/fingerprint.txt)" -- agent.go agent_gen.go extensions.go connection.go connection_async.go connection_backpressure.go`. `check.sh` exit 3 names the changed blocks.

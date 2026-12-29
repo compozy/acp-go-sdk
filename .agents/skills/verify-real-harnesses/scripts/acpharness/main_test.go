@@ -154,11 +154,21 @@ func TestHarnessClient_AnswersByPolicyAndTracksCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = c.SessionUpdate(context.Background(), eur)
-	c.usage("a", &acp.Usage{InputTokens: 10, OutputTokens: 1, TotalTokens: 11})
-	c.usage("a", &acp.Usage{InputTokens: 25, OutputTokens: 3, TotalTokens: 28}) // totals across turns
+	c.promptUsage("a", json.RawMessage(`{"usage":{"inputTokens":10,"outputTokens":1,"totalTokens":11}}`))
+	c.promptUsage("a", json.RawMessage(`{"usage":{"inputTokens":25,"outputTokens":3,"totalTokens":28}}`))
+	var usageUpdate acp.SessionNotification
+	if err := json.Unmarshal([]byte(`{"sessionId":"b","update":{"sessionUpdate":"usage_update","size":99,"used":10,"cumulativeUsage":{"totalTokens":41,"inputTokens":30}}}`), &usageUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SessionUpdate(context.Background(), usageUpdate); err != nil {
+		t.Fatal(err)
+	}
 	usage, other := c.totals()
 	if got := c.cost(); got < 0.349 || got > 0.351 {
 		t.Fatalf("cost %v after a EUR update, want 0.35: another currency must not count as USD", got)
+	}
+	if usage["b"].TotalTokens != 41 || usage["b"].InputTokens != 30 || usage["b"].OutputTokens != 0 {
+		t.Fatalf("cumulative usage = %+v", usage["b"])
 	}
 	if other["EUR"] != 9 || usage["a"].TotalTokens != 28 {
 		t.Fatalf("other costs %v, usage %v; want EUR 9 and session a total 28", other, usage)

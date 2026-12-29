@@ -19,6 +19,8 @@ import (
 //     unless the schema marks it already. The merge fails, naming the
 //     change, when the unstable version removes a property, requires a
 //     member, or changes a type (nonAdditiveChanges).
+//   - New integer constants that a stable catch-all already accepts
+//     get a separate draft union. The stable decoder keeps its selection.
 //   - A definition that only the unstable schema has, and that a stable method
 //     or a definition above reaches, keeps its name.
 //   - Unstable-only methods (present only in unstable meta) are added. Their
@@ -93,6 +95,16 @@ func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta
 		return nil, nil, err
 	}
 
+	// A draft integer code can already select a stable catch-all. Keep
+	// that decoder and expose the finer distinctions on the draft type.
+	for name := range promotedSharedDefs {
+		stable := stableSchema.Defs[name]
+		if extendsOpenInteger(stable, combinedSchema.Defs[name]) {
+			combinedSchema.Defs[name] = stable
+			dupSet[name] = struct{}{}
+		}
+	}
+
 	dupMap := make(map[string]string, len(dupSet))
 	for name := range dupSet {
 		dupMap[name] = "Unstable" + name
@@ -119,6 +131,29 @@ func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta
 	}
 
 	return combinedMeta, combinedSchema, nil
+}
+
+// extendsOpenInteger reports only additions of integer constants directly
+// before an existing catch-all of the same format. Any other change still
+// goes through the normal comparison of the two generated decoders.
+func extendsOpenInteger(stable, draft *Definition) bool {
+	if stable == nil || draft == nil || len(stable.AnyOf) == 0 || len(draft.AnyOf) <= len(stable.AnyOf) {
+		return false
+	}
+	last := len(stable.AnyOf) - 1
+	other := stable.AnyOf[last]
+	if other == nil || other.Type != "integer" || other.Const != nil || len(other.Enum) != 0 ||
+		other.Minimum != "" || other.Maximum != "" || other.Not != nil {
+		return false
+	}
+	for _, value := range draft.AnyOf[last : len(draft.AnyOf)-1] {
+		if value == nil || value.Type != "integer" || value.Format != other.Format || value.Const == nil {
+			return false
+		}
+	}
+	base := *draft
+	base.AnyOf = append(slices.Clone(draft.AnyOf[:last]), draft.AnyOf[len(draft.AnyOf)-1])
+	return sameShape(stable, &base)
 }
 
 func addWireMethods(dst map[string]struct{}, methods map[string]string) {

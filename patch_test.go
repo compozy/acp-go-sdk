@@ -21,6 +21,10 @@ func TestPatch_RoundTripsAbsentNullAndValue(t *testing.T) {
 		{"tool call update with empty arrays", `{"content":[],"locations":[],"toolCallId":"t"}`, &ToolCallUpdate{}},
 		{"session update tool_call_update", `{"content":[],"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"t"}`, &SessionUpdate{}},
 		{"session info update", `{"sessionUpdate":"session_info_update","title":null,"updatedAt":"2026-11-18T00:00:00Z"}`, &SessionUpdate{}},
+		{"usage without a cumulative report", `{"_meta":{"id":9007199254740993},"size":9,"used":3}`, &UsageUpdate{}},
+		{"usage clears a cumulative report", `{"size":9,"used":3,"cumulativeUsage":null}`, &UsageUpdate{}},
+		{"usage sets the total", `{"size":9,"used":3,"cumulativeUsage":{"totalTokens":18446744073709551615}}`, &UsageUpdate{}},
+		{"usage in a session", `{"cumulativeUsage":{"totalTokens":4},"sessionUpdate":"usage_update","size":9,"used":3}`, &SessionUpdate{}},
 		{"compaction update", `{"_meta":null,"compactionId":"c","error":null,"sessionUpdate":"compaction_update","status":"completed","summary":[]}`, &SessionUpdate{}},
 	}
 	for _, tt := range tests {
