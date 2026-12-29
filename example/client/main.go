@@ -5,36 +5,48 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/coder/acp-go-sdk"
 )
 
-type exampleClient struct{}
+type exampleClient struct {
+	// input carries the lines of os.Stdin. Every permission and elicitation
+	// prompt reads from it, so no prompt buffers lines that a later prompt
+	// needs.
+	input <-chan string
+}
 
 var _ acp.Client = (*exampleClient)(nil)
 
 func (e *exampleClient) RequestPermission(ctx context.Context, params acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-	title := ""
-	if params.ToolCall.Title != nil {
-		title = *params.ToolCall.Title
-	}
+	title, _ := params.ToolCall.Title.Value()
 	fmt.Printf("\n🔐 Permission requested: %s\n", title)
+	if raw, ok := params.ToolCall.RawInput.Value(); ok {
+		if b, err := json.Marshal(raw); err == nil {
+			fmt.Printf("   %s\n", b)
+		}
+	}
 	fmt.Println("\nOptions:")
 	for i, opt := range params.Options {
 		fmt.Printf("   %d. %s (%s)\n", i+1, opt.Name, opt.Kind)
 	}
-	reader := bufio.NewReader(os.Stdin)
 	for {
 		fmt.Printf("\nChoose an option: ")
-		line, _ := reader.ReadString('\n')
+		line, ok := <-e.input
 		line = strings.TrimSpace(line)
 		if line == "" {
+			if !ok {
+				return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
+			}
 			continue
 		}
 		idx := -1
@@ -55,10 +67,21 @@ func (e *exampleClient) SessionUpdate(ctx context.Context, params acp.SessionNot
 		if c.Text != nil {
 			fmt.Println(c.Text.Text)
 		}
+	case u.Notice != nil:
+		n := u.Notice
+		fmt.Printf("📣 [%s] %s\n", n.Severity, n.Title)
+		if n.Description != nil {
+			fmt.Printf("   %s\n", *n.Description)
+		}
 	case u.ToolCall != nil:
-		fmt.Printf("\n🔧 %s (%s)\n", u.ToolCall.Title, u.ToolCall.Status)
+		name := ""
+		if u.ToolCall.Name != nil {
+			name = " [" + *u.ToolCall.Name + "]"
+		}
+		fmt.Printf("\n🔧 %s%s (%s)\n", u.ToolCall.Title, name, u.ToolCall.Status)
 	case u.ToolCallUpdate != nil:
-		fmt.Printf("\n🔧 Tool call `%s` updated: %v\n\n", u.ToolCallUpdate.ToolCallId, u.ToolCallUpdate.Status)
+		status, _ := u.ToolCallUpdate.Status.Value()
+		fmt.Printf("\n🔧 Tool call `%s` updated: %s\n\n", u.ToolCallUpdate.ToolCallId, status)
 	case u.Plan != nil || u.AgentThoughtChunk != nil || u.UserMessageChunk != nil:
 		// Keep output compact for other updates
 		fmt.Println("[", displayUpdateKind(u), "]")
@@ -114,15 +137,15 @@ func (e *exampleClient) ReadTextFile(ctx context.Context, params acp.ReadTextFil
 	// Apply optional line/limit (1-based line index)
 	if params.Line != nil || params.Limit != nil {
 		lines := strings.Split(content, "\n")
+		// Line and Limit are uint32, which an int on a 32-bit target cannot
+		// hold: clamp them to the lines before converting.
 		start := 0
 		if params.Line != nil && *params.Line > 0 {
-			start = min(max(*params.Line-1, 0), len(lines))
+			start = int(min(uint64(*params.Line-1), uint64(len(lines))))
 		}
 		end := len(lines)
 		if params.Limit != nil && *params.Limit > 0 {
-			if start+*params.Limit < end {
-				end = start + *params.Limit
-			}
+			end = start + int(min(uint64(*params.Limit), uint64(end-start)))
 		}
 		content = strings.Join(lines[start:end], "\n")
 	}
@@ -155,6 +178,92 @@ func (e *exampleClient) WaitForTerminalExit(ctx context.Context, params acp.Wait
 func (c *exampleClient) KillTerminal(ctx context.Context, params acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
 	fmt.Printf("[Client] KillTerminal: %v\n", params)
 	return acp.KillTerminalResponse{}, nil
+}
+
+// CreateElicitation asks the agent's question on the terminal and reads the
+// answer from stdin. A form asks for each string field in turn, and Enter
+// takes the field's default. A url elicitation asks whether to open the URL.
+// End of input cancels. A form with a field that is not a string is declined,
+// because this client cannot show it.
+func (e *exampleClient) CreateElicitation(ctx context.Context, params acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	switch {
+	case params.Form != nil:
+		return e.fillForm(params.Form)
+	case params.Url != nil:
+		return e.openURL(params.Url)
+	default:
+		return acp.CreateElicitationResponse{}, acp.NewInvalidParams(map[string]any{"error": "unsupported elicitation mode"})
+	}
+}
+
+var (
+	elicitationCancel  = acp.CreateElicitationResponse{Cancel: &acp.CreateElicitationCancel{Action: "cancel"}}
+	elicitationDecline = acp.CreateElicitationResponse{Decline: &acp.CreateElicitationDecline{Action: "decline"}}
+)
+
+func (e *exampleClient) fillForm(form *acp.CreateElicitationForm) (acp.CreateElicitationResponse, error) {
+	fmt.Printf("\n📝 %s\n", form.Message)
+	names := make([]string, 0, len(form.RequestedSchema.Properties))
+	for name := range form.RequestedSchema.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	content := map[string]acp.ElicitationContentValue{}
+	for _, name := range names {
+		field := form.RequestedSchema.Properties[name]
+		if field.String == nil {
+			fmt.Printf("Cannot show the field %q. Declining.\n", name)
+			return elicitationDecline, nil
+		}
+		label, def := name, ""
+		if field.String.Title != nil {
+			label = *field.String.Title
+		}
+		if field.String.Default != nil {
+			def = *field.String.Default
+		}
+		for {
+			fmt.Printf("%s [%s]: ", label, def)
+			line, ok := <-e.input
+			if !ok {
+				return elicitationCancel, nil
+			}
+			value := strings.TrimSpace(line)
+			if value == "" {
+				value = def
+			}
+			if value == "" && slices.Contains(form.RequestedSchema.Required, name) {
+				fmt.Println("A value is required.")
+				continue
+			}
+			if value != "" {
+				content[name] = acp.NewElicitationContentValueString(value)
+			}
+			break
+		}
+	}
+	return acp.CreateElicitationResponse{Accept: &acp.CreateElicitationAccept{Action: "accept", Content: content}}, nil
+}
+
+func (e *exampleClient) openURL(u *acp.CreateElicitationUrl) (acp.CreateElicitationResponse, error) {
+	fmt.Printf("\n🔗 %s\n   %s\n", u.Message, u.Url)
+	fmt.Print("Open this URL? [y/N]: ")
+	line, ok := <-e.input
+	if !ok {
+		return elicitationCancel, nil
+	}
+	if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
+		return elicitationDecline, nil
+	}
+	// A real client opens the URL in a browser here.
+	fmt.Printf("[Client] Opening %s\n", u.Url)
+	return acp.CreateElicitationResponse{Accept: &acp.CreateElicitationAccept{Action: "accept"}}, nil
+}
+
+// CompleteElicitation reports that the agent finished a url elicitation.
+func (e *exampleClient) CompleteElicitation(ctx context.Context, params acp.CompleteElicitationNotification) error {
+	fmt.Printf("\n✅ Elicitation %s complete\n", params.ElicitationId)
+	return nil
 }
 
 func main() {
@@ -193,7 +302,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := &exampleClient{}
+	client := &exampleClient{input: readLines(os.Stdin)}
 	conn := acp.NewClientSideConnection(client, stdin, stdout)
 	conn.SetLogger(slog.Default())
 
@@ -203,6 +312,19 @@ func main() {
 		ClientCapabilities: acp.ClientCapabilities{
 			Fs:       acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
 			Terminal: true,
+			Session: &acp.ClientSessionCapabilities{
+				// Accept boolean config options, so the agent may offer them.
+				ConfigOptions: &acp.SessionConfigOptionsCapabilities{
+					Boolean: &acp.BooleanConfigOptionCapabilities{},
+				},
+				// Print notices, so the agent may send them.
+				Notices: &acp.NoticeCapabilities{},
+			},
+			// Answer elicitation/create in both modes, so the agent may ask.
+			Elicitation: &acp.ElicitationCapabilities{
+				Form: &acp.ElicitationFormCapabilities{},
+				Url:  &acp.ElicitationUrlCapabilities{},
+			},
 		},
 	})
 	if err != nil {
@@ -236,6 +358,14 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("📝 Created session: %s\n", newSess.SessionId)
+	for _, o := range newSess.ConfigOptions {
+		switch {
+		case o.Select != nil:
+			fmt.Printf("⚙️  %s: %s\n", o.Select.Name, o.Select.CurrentValue)
+		case o.Boolean != nil:
+			fmt.Printf("⚙️  %s: %v\n", o.Boolean.Name, o.Boolean.CurrentValue)
+		}
+	}
 	fmt.Printf("💬 User: Hello, agent!\n\n")
 	fmt.Print(" ")
 
@@ -258,6 +388,20 @@ func main() {
 	}
 
 	_ = cmd.Process.Kill()
+}
+
+// readLines reads r line by line on one goroutine and sends each line on the
+// returned channel. It closes the channel at EOF or on a read error.
+func readLines(r io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	return lines
 }
 
 func mustCwd() string {

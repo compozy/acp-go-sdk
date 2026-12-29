@@ -1,19 +1,31 @@
 package load
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 )
 
 // MergeStableAndUnstable combines stable and unstable schema inputs without mutating either.
 //
-// The merged output keeps all stable definitions and method maps unchanged, while adding:
-//   - Unstable-only methods (present only in unstable meta)
-//   - Unstable-only $defs copied from the unstable schema under an "Unstable" prefix
-//
-// Unstable-only RPC root types (Request/Response/Notification) are always copied with the
-// Unstable prefix to avoid changing the stable API surface.
+// The merged output has one definition per name, so that a shape that stable
+// and unstable methods share has one Go type:
+//   - A definition that both schemas have is the unstable version, which
+//     carries the unstable additions. Each property and each alternative that
+//     only the unstable version has is marked **UNSTABLE** in its description,
+//     unless the schema marks it already. The merge fails, naming the
+//     change, when the unstable version removes a property, requires a
+//     member, or changes a type (nonAdditiveChanges).
+//   - New integer constants that a stable catch-all already accepts
+//     get a separate draft union. The stable decoder keeps its selection.
+//   - A definition that only the unstable schema has, and that a stable method
+//     or a definition above reaches, keeps its name.
+//   - Unstable-only methods (present only in unstable meta) are added. Their
+//     Request/Response/Notification types, and the definitions that only they
+//     reach, are copied under an "Unstable" prefix.
 func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta *Meta, unstableSchema *Schema) (*Meta, *Schema, error) {
 	if stableMeta == nil {
 		return nil, nil, fmt.Errorf("stable meta is nil")
@@ -37,12 +49,14 @@ func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta
 	addWireMethods(stableWires, stableMeta.AgentMethods)
 	addWireMethods(stableWires, stableMeta.ClientMethods)
 	addWireMethods(stableWires, stableMeta.ProtocolMethods)
+	addWireMethods(stableWires, stableMeta.ProxyMethods)
 
 	combinedMeta := &Meta{
 		Version:         stableMeta.Version,
 		AgentMethods:    cloneStringMap(stableMeta.AgentMethods),
 		ClientMethods:   cloneStringMap(stableMeta.ClientMethods),
 		ProtocolMethods: cloneStringMap(stableMeta.ProtocolMethods),
+		ProxyMethods:    cloneStringMap(stableMeta.ProxyMethods),
 	}
 
 	unstableOnlyWires := map[string]struct{}{}
@@ -55,24 +69,46 @@ func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta
 	if err := mergeUnstableOnlyMethods(&combinedMeta.ProtocolMethods, unstableMeta.ProtocolMethods, stableWires, unstableOnlyWires); err != nil {
 		return nil, nil, err
 	}
+	if err := mergeUnstableOnlyMethods(&combinedMeta.ProxyMethods, unstableMeta.ProxyMethods, stableWires, unstableOnlyWires); err != nil {
+		return nil, nil, err
+	}
 
-	dupSet, err := buildUnstableDuplicateSet(stableSchema, unstableSchema, unstableOnlyWires)
+	combinedSchema := &Schema{Defs: make(map[string]*Definition, len(stableSchema.Defs))}
+	for name, def := range stableSchema.Defs {
+		combinedSchema.Defs[name] = def
+	}
+
+	wires := map[string]struct{}{}
+	for _, set := range []map[string]struct{}{stableWires, unstableOnlyWires} {
+		for wire := range set {
+			wires[wire] = struct{}{}
+		}
+	}
+	promotedSharedDefs, err := promoteChangedSharedDefs(combinedSchema, stableSchema, unstableSchema, stableWires, wires)
 	if err != nil {
 		return nil, nil, err
+	}
+	ensureRefsAvailable(combinedSchema, unstableSchema, promotedSharedDefs)
+
+	dupSet, err := buildUnstableDuplicateSet(combinedSchema, unstableSchema, unstableOnlyWires)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// A draft integer code can already select a stable catch-all. Keep
+	// that decoder and expose the finer distinctions on the draft type.
+	for name := range promotedSharedDefs {
+		stable := stableSchema.Defs[name]
+		if extendsOpenInteger(stable, combinedSchema.Defs[name]) {
+			combinedSchema.Defs[name] = stable
+			dupSet[name] = struct{}{}
+		}
 	}
 
 	dupMap := make(map[string]string, len(dupSet))
 	for name := range dupSet {
 		dupMap[name] = "Unstable" + name
 	}
-
-	combinedSchema := &Schema{Defs: make(map[string]*Definition, len(stableSchema.Defs)+len(dupSet))}
-	for name, def := range stableSchema.Defs {
-		combinedSchema.Defs[name] = def
-	}
-
-	promotedSharedDefs := promoteChangedSharedDefs(combinedSchema, stableSchema, unstableSchema, stableWires)
-	ensureRefsAvailable(combinedSchema, unstableSchema, promotedSharedDefs)
 
 	for oldName, newName := range dupMap {
 		if _, exists := combinedSchema.Defs[newName]; exists {
@@ -95,6 +131,29 @@ func MergeStableAndUnstable(stableMeta *Meta, stableSchema *Schema, unstableMeta
 	}
 
 	return combinedMeta, combinedSchema, nil
+}
+
+// extendsOpenInteger reports only additions of integer constants directly
+// before an existing catch-all of the same format. Any other change still
+// goes through the normal comparison of the two generated decoders.
+func extendsOpenInteger(stable, draft *Definition) bool {
+	if stable == nil || draft == nil || len(stable.AnyOf) == 0 || len(draft.AnyOf) <= len(stable.AnyOf) {
+		return false
+	}
+	last := len(stable.AnyOf) - 1
+	other := stable.AnyOf[last]
+	if other == nil || other.Type != "integer" || other.Const != nil || len(other.Enum) != 0 ||
+		other.Minimum != "" || other.Maximum != "" || other.Not != nil {
+		return false
+	}
+	for _, value := range draft.AnyOf[last : len(draft.AnyOf)-1] {
+		if value == nil || value.Type != "integer" || value.Format != other.Format || value.Const == nil {
+			return false
+		}
+	}
+	base := *draft
+	base.AnyOf = append(slices.Clone(draft.AnyOf[:last]), draft.AnyOf[len(draft.AnyOf)-1])
+	return sameShape(stable, &base)
 }
 
 func addWireMethods(dst map[string]struct{}, methods map[string]string) {
@@ -141,33 +200,23 @@ func mergeUnstableOnlyMethods(dst *map[string]string, src map[string]string, sta
 	return nil
 }
 
-func buildUnstableDuplicateSet(stableSchema *Schema, unstableSchema *Schema, unstableOnlyWires map[string]struct{}) (map[string]struct{}, error) {
-	if stableSchema == nil {
-		return nil, fmt.Errorf("stable schema is nil")
+// buildUnstableDuplicateSet returns the definitions that get an "Unstable"
+// copy: the Request, Response, and Notification types of the unstable-only
+// methods, and each definition that they reach and that the combined schema
+// does not have. A definition that the combined schema has is shared: the
+// copies refer to it by its own name.
+func buildUnstableDuplicateSet(combinedSchema *Schema, unstableSchema *Schema, unstableOnlyWires map[string]struct{}) (map[string]struct{}, error) {
+	if combinedSchema == nil {
+		return nil, fmt.Errorf("combined schema is nil")
 	}
 	if unstableSchema == nil {
 		return nil, fmt.Errorf("unstable schema is nil")
 	}
 
-	// newOrChanged tracks types that are new in unstable, or differ from stable.
-	newOrChanged := map[string]bool{}
-	for name, udef := range unstableSchema.Defs {
-		sdef := stableSchema.Defs[name]
-		if sdef == nil || !reflect.DeepEqual(sdef, udef) {
-			newOrChanged[name] = true
-		}
-	}
-
-	roots := map[string]struct{}{}
-	reachable := map[string]struct{}{}
+	dupSet := map[string]struct{}{}
 	queue := []string{}
-
-	// Seed with request/response/notification types for unstable-only methods.
 	for name, def := range unstableSchema.Defs {
-		if def == nil {
-			continue
-		}
-		if def.XMethod == "" || def.XSide == "" {
+		if def == nil || def.XMethod == "" || def.XSide == "" {
 			continue
 		}
 		if _, ok := unstableOnlyWires[def.XMethod]; !ok {
@@ -176,15 +225,10 @@ func buildUnstableDuplicateSet(stableSchema *Schema, unstableSchema *Schema, uns
 		if !strings.HasSuffix(name, "Request") && !strings.HasSuffix(name, "Response") && !strings.HasSuffix(name, "Notification") {
 			continue
 		}
-		if _, ok := roots[name]; ok {
-			continue
-		}
-		roots[name] = struct{}{}
-		reachable[name] = struct{}{}
+		dupSet[name] = struct{}{}
 		queue = append(queue, name)
 	}
 
-	// Traverse all reachable refs from unstable roots, including unchanged intermediaries.
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
@@ -192,63 +236,68 @@ func buildUnstableDuplicateSet(stableSchema *Schema, unstableSchema *Schema, uns
 		if def == nil {
 			return nil, fmt.Errorf("unstable schema missing definition %q", name)
 		}
-		refs := collectDefinitionRefs(def)
-		for refName := range refs {
+		for refName := range collectDefinitionRefs(def) {
 			if _, ok := unstableSchema.Defs[refName]; !ok {
 				continue
 			}
-			if _, ok := reachable[refName]; ok {
+			if _, shared := combinedSchema.Defs[refName]; shared {
 				continue
 			}
-			reachable[refName] = struct{}{}
+			if _, ok := dupSet[refName]; ok {
+				continue
+			}
+			dupSet[refName] = struct{}{}
 			queue = append(queue, refName)
 		}
 	}
-
-	dupSet := map[string]struct{}{}
-	for name := range roots {
-		dupSet[name] = struct{}{}
-	}
-
-	// Duplicate reachable defs that are new/changed.
-	for name := range reachable {
-		if newOrChanged[name] {
-			dupSet[name] = struct{}{}
-		}
-	}
-
-	// Fixpoint: if a reachable def references a duplicated def, duplicate that def too so
-	// rewritten unstable refs remain within the unstable-prefixed subgraph.
-	changed := true
-	for changed {
-		changed = false
-		for name := range reachable {
-			if _, ok := dupSet[name]; ok {
-				continue
-			}
-			def := unstableSchema.Defs[name]
-			if def == nil {
-				return nil, fmt.Errorf("unstable schema missing definition %q", name)
-			}
-			refs := collectDefinitionRefs(def)
-			for refName := range refs {
-				if _, ok := dupSet[refName]; ok {
-					dupSet[name] = struct{}{}
-					changed = true
-					break
-				}
-			}
-		}
-	}
-
 	return dupSet, nil
 }
 
-func promoteChangedSharedDefs(combinedSchema *Schema, stableSchema *Schema, unstableSchema *Schema, stableWires map[string]struct{}) map[string]struct{} {
+// promoteChangedSharedDefs writes into the combined schema the unstable
+// version of each definition that both schemas have, that differs in shape,
+// and that the Request, Response, or Notification of a method in wires (the
+// methods of the combined metadata) reaches through unstable $refs, and each
+// definition that only the unstable schema has and that a stable method
+// reaches. It returns their names. A definition with x-method whose method
+// the metadata does not list gets no Go method, so it promotes nothing. The
+// unions of every request, response, or notification of a side
+// (AgentRequest and the like) are no method's types, so they keep their
+// stable version. It fails when the unstable version of
+// a shared definition removes a property, requires a member, or changes a
+// type (nonAdditiveChanges).
+func promoteChangedSharedDefs(combinedSchema *Schema, stableSchema *Schema, unstableSchema *Schema, stableWires, wires map[string]struct{}) (map[string]struct{}, error) {
 	promoted := map[string]struct{}{}
+	var methodRoots []string
+	for name, udef := range unstableSchema.Defs {
+		if udef == nil || udef.XMethod == "" || udef.XSide == "" {
+			continue
+		}
+		if _, ok := wires[udef.XMethod]; !ok {
+			continue
+		}
+		if strings.HasSuffix(name, "Request") || strings.HasSuffix(name, "Response") || strings.HasSuffix(name, "Notification") {
+			methodRoots = append(methodRoots, name)
+		}
+	}
+	var changes []string
+	for name := range reachableDefs(unstableSchema, methodRoots) {
+		udef, sdef := unstableSchema.Defs[name], stableSchema.Defs[name]
+		if udef == nil || sdef == nil || sameShape(sdef, udef) {
+			continue
+		}
+		changes = append(changes, versions{stableSchema.Defs, unstableSchema.Defs}.nonAdditiveChanges(sdef, udef, name)...)
+		copyDef := deepCopyDefinition(udef)
+		markUnstableAdditions(sdef, copyDef, unstableSchema.Defs)
+		combinedSchema.Defs[name] = copyDef
+		promoted[name] = struct{}{}
+	}
+	if len(changes) > 0 {
+		sort.Strings(changes)
+		return nil, fmt.Errorf("cannot merge unstable schema: the unstable version of a shared definition changes the stable one:\n\t%s", strings.Join(changes, "\n\t"))
+	}
+
 	queue := []string{}
 	seen := map[string]struct{}{}
-
 	for name, sdef := range stableSchema.Defs {
 		if sdef == nil || sdef.XMethod == "" || sdef.XSide == "" {
 			continue
@@ -262,7 +311,6 @@ func promoteChangedSharedDefs(combinedSchema *Schema, stableSchema *Schema, unst
 		queue = append(queue, name)
 		seen[name] = struct{}{}
 	}
-
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
@@ -270,8 +318,7 @@ func promoteChangedSharedDefs(combinedSchema *Schema, stableSchema *Schema, unst
 		if udef == nil {
 			continue
 		}
-		sdef := stableSchema.Defs[name]
-		if sdef == nil || !reflect.DeepEqual(sdef, udef) {
+		if stableSchema.Defs[name] == nil {
 			combinedSchema.Defs[name] = deepCopyDefinition(udef)
 			promoted[name] = struct{}{}
 		}
@@ -287,7 +334,332 @@ func promoteChangedSharedDefs(combinedSchema *Schema, stableSchema *Schema, unst
 		}
 	}
 
-	return promoted
+	return promoted, nil
+}
+
+// versions holds the $defs of the stable and the unstable schema, which
+// resolve the $refs of the two versions of a shared definition.
+type versions struct{ stable, unstable map[string]*Definition }
+
+// nonAdditiveChanges returns a line for each of these changes from s, the
+// stable version of a definition, to u, its unstable version, at any depth:
+// a removed property; a member that u, or an allOf part that only u has,
+// requires and s does not; and a changed type keyword, whose list form is a
+// set. path names the node, and nodes are paired as markUnstableAdditions
+// pairs them. The generator's own check (stablecheck) compares the Go code of
+// the stable types, which catches more; these lines name the change in the
+// schema, and a new required member is one that no Go declaration shows.
+func (vs versions) nonAdditiveChanges(s, u *Definition, path string) []string {
+	if s == nil || u == nil {
+		return nil
+	}
+	var out []string
+	for name, sprop := range s.Properties {
+		if uprop, ok := u.Properties[name]; ok {
+			out = append(out, vs.nonAdditiveChanges(sprop, uprop, path+"."+name)...)
+		} else {
+			out = append(out, path+"."+name+": removed")
+		}
+	}
+	if typeSet(s.Type) != typeSet(u.Type) {
+		out = append(out, fmt.Sprintf("%s: changes type from %s to %s", path, jsonText(s.Type), jsonText(u.Type)))
+	}
+	required := u.Required
+	for _, parts := range []struct {
+		keyword string
+		s, u    []*Definition
+	}{{"anyOf", s.AnyOf, u.AnyOf}, {"oneOf", s.OneOf, u.OneOf}, {"allOf", s.AllOf, u.AllOf}} {
+		for i, spart := range counterparts(parts.s, parts.u) {
+			switch {
+			case spart != nil:
+				out = append(out, vs.nonAdditiveChanges(spart, parts.u[i], fmt.Sprintf("%s.%s[%d]", path, parts.keyword, slices.Index(parts.s, spart)))...)
+			case parts.keyword == "allOf":
+				required = append(required, requiredBy(parts.u[i], vs.unstable, map[*Definition]bool{})...)
+			}
+		}
+	}
+	stableRequired := requiredBy(s, vs.stable, map[*Definition]bool{})
+	for _, name := range required {
+		if !slices.Contains(stableRequired, name) {
+			out = append(out, fmt.Sprintf("%s: requires %q", path, name))
+		}
+	}
+	out = append(out, vs.nonAdditiveChanges(s.Items, u.Items, path+".items")...)
+	return append(out, vs.nonAdditiveChanges(s.AdditionalProperties.Schema, u.AdditionalProperties.Schema, path+".additionalProperties")...)
+}
+
+// requiredBy returns the members that d requires, itself, through its $ref,
+// or through its allOf parts, with defs resolving the $refs. seen stops a
+// cycle of references.
+func requiredBy(d *Definition, defs map[string]*Definition, seen map[*Definition]bool) []string {
+	if d == nil || seen[d] {
+		return nil
+	}
+	seen[d] = true
+	out := append([]string(nil), d.Required...)
+	if d.Ref != "" {
+		out = append(out, requiredBy(defs[strings.TrimPrefix(d.Ref, "#/$defs/")], defs, seen)...)
+	}
+	for _, part := range d.AllOf {
+		out = append(out, requiredBy(part, defs, seen)...)
+	}
+	return out
+}
+
+// typeSet renders a type keyword so that its list form compares as a set.
+func typeSet(t any) string {
+	list, ok := t.([]any)
+	if !ok {
+		return fmt.Sprint(t)
+	}
+	names := make([]string, len(list))
+	for i, v := range list {
+		names[i] = fmt.Sprint(v)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// reachableDefs returns the definitions of schema that roots reach through
+// $refs, roots included.
+func reachableDefs(schema *Schema, roots []string) map[string]struct{} {
+	seen := map[string]struct{}{}
+	queue := append([]string(nil), roots...)
+	for _, name := range roots {
+		seen[name] = struct{}{}
+	}
+	for len(queue) > 0 {
+		def := schema.Defs[queue[0]]
+		queue = queue[1:]
+		if def == nil {
+			continue
+		}
+		for refName := range collectDefinitionRefs(def) {
+			if _, ok := seen[refName]; !ok && schema.Defs[refName] != nil {
+				seen[refName] = struct{}{}
+				queue = append(queue, refName)
+			}
+		}
+	}
+	return seen
+}
+
+// unstableNote is the text that the unstable schema puts in front of the
+// description of each unstable addition. Some descriptions put their own text
+// right after unstableMarker instead.
+const (
+	unstableMarker = "**UNSTABLE**"
+	unstableNote   = unstableMarker + "\n\nThis capability is not part of the spec yet, and may be removed or changed at any point."
+)
+
+// markUnstableAdditions marks in u, the unstable version of the stable
+// definition s, each property, alternative, allOf part, and enum value that s
+// does not have, at any depth, so that its doc comment says that it is
+// unstable. A property, alternative, or allOf part that both have is compared
+// in turn, and so are their items and additionalProperties. An added enum
+// value gets the note in u.EnumNotes, since the schema has no place for its
+// text. defs resolves the $refs of the unstable schema (markAddedPart).
+func markUnstableAdditions(s, u *Definition, defs map[string]*Definition) {
+	if s == nil || u == nil {
+		return
+	}
+	for name, prop := range u.Properties {
+		if sprop, ok := s.Properties[name]; ok {
+			markUnstableAdditions(sprop, prop, defs)
+		} else {
+			markUnstable(prop)
+		}
+	}
+	for _, alts := range [][2][]*Definition{{s.AnyOf, u.AnyOf}, {s.OneOf, u.OneOf}} {
+		for i, salt := range counterparts(alts[0], alts[1]) {
+			if salt != nil {
+				markUnstableAdditions(salt, alts[1][i], defs)
+			} else {
+				markUnstable(alts[1][i])
+			}
+		}
+	}
+	markUnstableAdditions(s.Items, u.Items, defs)
+	markUnstableAdditions(s.AdditionalProperties.Schema, u.AdditionalProperties.Schema, defs)
+	for i, spart := range counterparts(s.AllOf, u.AllOf) {
+		if spart != nil {
+			markUnstableAdditions(spart, u.AllOf[i], defs)
+		} else {
+			u.AllOf[i] = markAddedPart(u.AllOf[i], defs, map[string]bool{})
+		}
+	}
+	values := map[string]bool{}
+	for _, v := range s.Enum {
+		values[fmt.Sprint(v)] = true
+	}
+	for _, v := range u.Enum {
+		if value := fmt.Sprint(v); !values[value] {
+			if u.EnumNotes == nil {
+				u.EnumNotes = map[string]string{}
+			}
+			u.EnumNotes[value] = unstableNote
+		}
+	}
+}
+
+// markAddedPart marks each property that part, an allOf part that only the
+// unstable version has, brings into the struct that flattens it, and returns
+// the part. A part that refers to a definition becomes an inline copy of it,
+// so that the note does not reach the other users of that definition; seen
+// stops a cycle of such references.
+func markAddedPart(part *Definition, defs map[string]*Definition, seen map[string]bool) *Definition {
+	if part == nil {
+		return nil
+	}
+	if name := strings.TrimPrefix(part.Ref, "#/$defs/"); part.Ref != "" {
+		if seen[name] || defs[name] == nil {
+			return part
+		}
+		seen[name] = true
+		part = deepCopyDefinition(defs[name])
+	}
+	for _, prop := range part.Properties {
+		markUnstable(prop)
+	}
+	for i, sub := range part.AllOf {
+		part.AllOf[i] = markAddedPart(sub, defs, seen)
+	}
+	return part
+}
+
+// markUnstable marks d, an addition of the unstable schema, and everything
+// inside it: its properties, alternatives, inline allOf parts, items, and
+// enum values, which become Go types, fields, and constants too. A $ref is
+// not followed. A const inside d, such as the discriminator of a variant,
+// says no more than d does, so it is left as it is. A description that starts
+// with unstableMarker is marked already; one that only mentions UNSTABLE is
+// not.
+func markUnstable(d *Definition) {
+	visitDefinition(d, func(n *Definition) {
+		if n != d && n.Const != nil {
+			return
+		}
+		if !strings.HasPrefix(n.Description, unstableMarker) {
+			n.Description = strings.TrimSpace(unstableNote + "\n\n" + n.Description)
+		}
+		for _, v := range n.Enum {
+			if n.EnumNotes == nil {
+				n.EnumNotes = map[string]string{}
+			}
+			n.EnumNotes[fmt.Sprint(v)] = unstableNote
+		}
+	})
+}
+
+// counterparts returns, for each alternative or allOf part in us, the one in
+// ss that is its stable version, or nil for one that only the unstable schema
+// has. A part with an identity (alternativeKey) matches the part with the
+// same identity. A part without one matches a part of equal shape, else the
+// part without an identity whose properties it has, all of them and the most
+// of them, so that a property added to an anonymous alternative counts as an
+// addition to that alternative. Parts with the same key match in order: each
+// takes the first stable part with its key that no part took before it.
+func counterparts(ss, us []*Definition) []*Definition {
+	out := make([]*Definition, len(us))
+	used := map[*Definition]bool{}
+	byKey := map[string][]*Definition{}
+	for _, s := range ss {
+		if s != nil {
+			key, _ := alternativeKey(s)
+			byKey[key] = append(byKey[key], s)
+		}
+	}
+	for i, u := range us {
+		key, _ := alternativeKey(u)
+		for _, s := range byKey[key] {
+			if !used[s] {
+				out[i], used[s] = s, true
+				break
+			}
+		}
+	}
+	for i, u := range us {
+		if _, identity := alternativeKey(u); out[i] != nil || identity || u == nil {
+			continue
+		}
+		var best *Definition
+		for _, s := range ss {
+			if _, identity := alternativeKey(s); used[s] || identity || s == nil ||
+				fmt.Sprint(s.Type) != fmt.Sprint(u.Type) || !hasAllProperties(u, s) {
+				continue
+			}
+			if best == nil || len(s.Properties) > len(best.Properties) {
+				best = s
+			}
+		}
+		if best != nil {
+			out[i], used[best] = best, true
+		}
+	}
+	return out
+}
+
+// hasAllProperties reports whether u has every property that s has.
+func hasAllProperties(u, s *Definition) bool {
+	for name := range s.Properties {
+		if _, ok := u.Properties[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// alternativeKey names an alternative of a union across schema versions: by
+// its title, its const, its $ref, the const of one of its properties (the
+// discriminator), or the $ref of an allOf part, which identify it, else by
+// its whole shape. identity reports which.
+func alternativeKey(d *Definition) (key string, identity bool) {
+	switch {
+	case d == nil:
+		return "", false
+	case d.Title != "":
+		return "title:" + d.Title, true
+	case d.Const != nil:
+		return fmt.Sprintf("const:%v", d.Const), true
+	case d.Ref != "":
+		return "ref:" + d.Ref, true
+	}
+	names := make([]string, 0, len(d.Properties))
+	for name := range d.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if p := d.Properties[name]; p != nil && p.Const != nil {
+			return fmt.Sprintf("prop:%s=%v", name, p.Const), true
+		}
+	}
+	for _, part := range d.AllOf {
+		if part != nil && part.Ref != "" {
+			return "ref:" + part.Ref, true
+		}
+	}
+	b, _ := json.Marshal(withoutDescriptions(d))
+	return string(b), false
+}
+
+// sameShape reports whether two definitions describe the same JSON, that is
+// whether they are equal but for their descriptions. From schema 1.27.0 on,
+// the unstable schema's descriptions link to the draft docs, so most of its
+// definitions differ from their stable twins in text only.
+func sameShape(a, b *Definition) bool {
+	return reflect.DeepEqual(withoutDescriptions(a), withoutDescriptions(b))
+}
+
+func withoutDescriptions(d *Definition) *Definition {
+	c := deepCopyDefinition(d)
+	visitDefinition(c, func(n *Definition) { n.Description, n.EnumNotes = "", nil })
+	return c
 }
 
 func ensureRefsAvailable(combinedSchema *Schema, unstableSchema *Schema, roots map[string]struct{}) {
@@ -371,9 +743,9 @@ func visitDefinition(root *Definition, fn func(*Definition)) {
 		}
 		seen[d] = struct{}{}
 		fn(d)
-		if d.Items != nil {
-			walk(d.Items)
-		}
+		walk(d.Items)
+		walk(d.AdditionalProperties.Schema)
+		walk(d.Not)
 		for _, v := range d.Properties {
 			walk(v)
 		}
@@ -409,6 +781,12 @@ func deepCopyDefinition(d *Definition) *Definition {
 	if d.Enum != nil {
 		copyDef.Enum = append([]any(nil), d.Enum...)
 	}
+	if d.EnumNotes != nil {
+		copyDef.EnumNotes = make(map[string]string, len(d.EnumNotes))
+		for k, v := range d.EnumNotes {
+			copyDef.EnumNotes[k] = v
+		}
+	}
 	if d.Properties != nil {
 		copyDef.Properties = make(map[string]*Definition, len(d.Properties))
 		for k, v := range d.Properties {
@@ -416,6 +794,8 @@ func deepCopyDefinition(d *Definition) *Definition {
 		}
 	}
 	copyDef.Items = deepCopyDefinition(d.Items)
+	copyDef.AdditionalProperties.Schema = deepCopyDefinition(d.AdditionalProperties.Schema)
+	copyDef.Not = deepCopyDefinition(d.Not)
 	if d.AnyOf != nil {
 		copyDef.AnyOf = make([]*Definition, len(d.AnyOf))
 		for i, v := range d.AnyOf {

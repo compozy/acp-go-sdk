@@ -26,6 +26,9 @@ type clientFuncs struct {
 	ReleaseTerminalFunc     func(context.Context, ReleaseTerminalRequest) (ReleaseTerminalResponse, error)
 	TerminalOutputFunc      func(context.Context, TerminalOutputRequest) (TerminalOutputResponse, error)
 	WaitForTerminalExitFunc func(context.Context, WaitForTerminalExitRequest) (WaitForTerminalExitResponse, error)
+	// Elicitation handlers
+	CreateElicitationFunc   func(context.Context, CreateElicitationRequest) (CreateElicitationResponse, error)
+	CompleteElicitationFunc func(context.Context, CompleteElicitationNotification) error
 
 	HandleExtensionMethodFunc func(context.Context, string, json.RawMessage) (any, error)
 }
@@ -102,6 +105,23 @@ func (c *clientFuncs) WaitForTerminalExit(ctx context.Context, params WaitForTer
 	return WaitForTerminalExitResponse{}, nil
 }
 
+// CreateElicitation implements Client. Without CreateElicitationFunc it
+// answers as a client that does not support elicitation.
+func (c clientFuncs) CreateElicitation(ctx context.Context, params CreateElicitationRequest) (CreateElicitationResponse, error) {
+	if c.CreateElicitationFunc != nil {
+		return c.CreateElicitationFunc(ctx, params)
+	}
+	return CreateElicitationResponse{}, NewMethodNotFound(ClientMethodElicitationCreate)
+}
+
+// CompleteElicitation implements Client.
+func (c clientFuncs) CompleteElicitation(ctx context.Context, params CompleteElicitationNotification) error {
+	if c.CompleteElicitationFunc != nil {
+		return c.CompleteElicitationFunc(ctx, params)
+	}
+	return nil
+}
+
 func (c clientFuncs) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	if c.HandleExtensionMethodFunc != nil {
 		return c.HandleExtensionMethodFunc(ctx, method, params)
@@ -122,31 +142,26 @@ type agentFuncs struct {
 	ResumeSessionFunc          func(context.Context, ResumeSessionRequest) (ResumeSessionResponse, error)
 	SetSessionConfigOptionFunc func(context.Context, SetSessionConfigOptionRequest) (SetSessionConfigOptionResponse, error)
 	LogoutFunc                 func(context.Context, LogoutRequest) (LogoutResponse, error)
+	DeleteSessionFunc          func(context.Context, DeleteSessionRequest) (DeleteSessionResponse, error)
 	// Unstable (schema/meta.unstable.json)
-	UnstableDidChangeDocumentFunc func(context.Context, UnstableDidChangeDocumentNotification) error
-	UnstableDidCloseDocumentFunc  func(context.Context, UnstableDidCloseDocumentNotification) error
-	UnstableDidFocusDocumentFunc  func(context.Context, UnstableDidFocusDocumentNotification) error
-	UnstableDidOpenDocumentFunc   func(context.Context, UnstableDidOpenDocumentNotification) error
-	UnstableDidSaveDocumentFunc   func(context.Context, UnstableDidSaveDocumentNotification) error
-	UnstableAcceptNesFunc         func(context.Context, UnstableAcceptNesNotification) error
-	UnstableCloseNesFunc          func(context.Context, UnstableCloseNesRequest) (UnstableCloseNesResponse, error)
-	UnstableRejectNesFunc         func(context.Context, UnstableRejectNesNotification) error
-	UnstableStartNesFunc          func(context.Context, UnstableStartNesRequest) (UnstableStartNesResponse, error)
-	UnstableSuggestNesFunc        func(context.Context, UnstableSuggestNesRequest) (UnstableSuggestNesResponse, error)
-	UnstableDisableProviderFunc   func(context.Context, UnstableDisableProviderRequest) (UnstableDisableProviderResponse, error)
-	UnstableListProvidersFunc     func(context.Context, UnstableListProvidersRequest) (UnstableListProvidersResponse, error)
-	UnstableSetProviderFunc       func(context.Context, UnstableSetProviderRequest) (UnstableSetProviderResponse, error)
-	UnstableDeleteSessionFunc     func(context.Context, UnstableDeleteSessionRequest) (UnstableDeleteSessionResponse, error)
-	UnstableForkSessionFunc       func(context.Context, UnstableForkSessionRequest) (UnstableForkSessionResponse, error)
+	UnstableDisableProviderFunc func(context.Context, UnstableDisableProviderRequest) (UnstableDisableProviderResponse, error)
+	UnstableListProvidersFunc   func(context.Context, UnstableListProvidersRequest) (UnstableListProvidersResponse, error)
+	UnstableSetProviderFunc     func(context.Context, UnstableSetProviderRequest) (UnstableSetProviderResponse, error)
+	UnstableForkSessionFunc     func(context.Context, UnstableForkSessionRequest) (UnstableForkSessionResponse, error)
+	UnstableMessageMcpFunc      func(context.Context, UnstableMessageMcpNotification) error
 
 	HandleExtensionMethodFunc func(context.Context, string, json.RawMessage) (any, error)
 }
 
 var (
-	_ Agent                  = (*agentFuncs)(nil)
-	_ AgentLoader            = (*agentFuncs)(nil)
-	_ AgentExperimental      = (*agentFuncs)(nil)
-	_ ExtensionMethodHandler = (*agentFuncs)(nil)
+	_ Agent                        = (*agentFuncs)(nil)
+	_ AgentLoader                  = (*agentFuncs)(nil)
+	_ AgentUnstableDisableProvider = (*agentFuncs)(nil)
+	_ AgentUnstableForkSession     = (*agentFuncs)(nil)
+	_ AgentUnstableListProviders   = (*agentFuncs)(nil)
+	_ AgentUnstableMessageMcp      = (*agentFuncs)(nil)
+	_ AgentUnstableSetProvider     = (*agentFuncs)(nil)
+	_ ExtensionMethodHandler       = (*agentFuncs)(nil)
 )
 
 func (a agentFuncs) Initialize(ctx context.Context, p InitializeRequest) (InitializeResponse, error) {
@@ -199,6 +214,14 @@ func (a agentFuncs) CloseSession(ctx context.Context, params CloseSessionRequest
 	return CloseSessionResponse{}, nil
 }
 
+// DeleteSession implements Agent.
+func (a agentFuncs) DeleteSession(ctx context.Context, params DeleteSessionRequest) (DeleteSessionResponse, error) {
+	if a.DeleteSessionFunc != nil {
+		return a.DeleteSessionFunc(ctx, params)
+	}
+	return DeleteSessionResponse{}, nil
+}
+
 // SetSessionMode implements Agent.
 func (a agentFuncs) SetSessionMode(ctx context.Context, params SetSessionModeRequest) (SetSessionModeResponse, error) {
 	if a.SetSessionModeFunc != nil {
@@ -207,7 +230,7 @@ func (a agentFuncs) SetSessionMode(ctx context.Context, params SetSessionModeReq
 	return SetSessionModeResponse{}, nil
 }
 
-// UnstableForkSession implements AgentExperimental.
+// UnstableForkSession implements AgentUnstableForkSession.
 func (a agentFuncs) UnstableForkSession(ctx context.Context, params UnstableForkSessionRequest) (UnstableForkSessionResponse, error) {
 	if a.UnstableForkSessionFunc != nil {
 		return a.UnstableForkSessionFunc(ctx, params)
@@ -239,37 +262,9 @@ func (a agentFuncs) SetSessionConfigOption(ctx context.Context, params SetSessio
 	return SetSessionConfigOptionResponse{}, nil
 }
 
-func (a agentFuncs) UnstableDidChangeDocument(ctx context.Context, params UnstableDidChangeDocumentNotification) error {
-	if a.UnstableDidChangeDocumentFunc != nil {
-		return a.UnstableDidChangeDocumentFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableDidCloseDocument(ctx context.Context, params UnstableDidCloseDocumentNotification) error {
-	if a.UnstableDidCloseDocumentFunc != nil {
-		return a.UnstableDidCloseDocumentFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableDidFocusDocument(ctx context.Context, params UnstableDidFocusDocumentNotification) error {
-	if a.UnstableDidFocusDocumentFunc != nil {
-		return a.UnstableDidFocusDocumentFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableDidOpenDocument(ctx context.Context, params UnstableDidOpenDocumentNotification) error {
-	if a.UnstableDidOpenDocumentFunc != nil {
-		return a.UnstableDidOpenDocumentFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableDidSaveDocument(ctx context.Context, params UnstableDidSaveDocumentNotification) error {
-	if a.UnstableDidSaveDocumentFunc != nil {
-		return a.UnstableDidSaveDocumentFunc(ctx, params)
+func (a agentFuncs) UnstableMessageMcp(ctx context.Context, params UnstableMessageMcpNotification) error {
+	if a.UnstableMessageMcpFunc != nil {
+		return a.UnstableMessageMcpFunc(ctx, params)
 	}
 	return nil
 }
@@ -279,41 +274,6 @@ func (a agentFuncs) Logout(ctx context.Context, params LogoutRequest) (LogoutRes
 		return a.LogoutFunc(ctx, params)
 	}
 	return LogoutResponse{}, nil
-}
-
-func (a agentFuncs) UnstableAcceptNes(ctx context.Context, params UnstableAcceptNesNotification) error {
-	if a.UnstableAcceptNesFunc != nil {
-		return a.UnstableAcceptNesFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableCloseNes(ctx context.Context, params UnstableCloseNesRequest) (UnstableCloseNesResponse, error) {
-	if a.UnstableCloseNesFunc != nil {
-		return a.UnstableCloseNesFunc(ctx, params)
-	}
-	return UnstableCloseNesResponse{}, nil
-}
-
-func (a agentFuncs) UnstableRejectNes(ctx context.Context, params UnstableRejectNesNotification) error {
-	if a.UnstableRejectNesFunc != nil {
-		return a.UnstableRejectNesFunc(ctx, params)
-	}
-	return nil
-}
-
-func (a agentFuncs) UnstableStartNes(ctx context.Context, params UnstableStartNesRequest) (UnstableStartNesResponse, error) {
-	if a.UnstableStartNesFunc != nil {
-		return a.UnstableStartNesFunc(ctx, params)
-	}
-	return UnstableStartNesResponse{}, nil
-}
-
-func (a agentFuncs) UnstableSuggestNes(ctx context.Context, params UnstableSuggestNesRequest) (UnstableSuggestNesResponse, error) {
-	if a.UnstableSuggestNesFunc != nil {
-		return a.UnstableSuggestNesFunc(ctx, params)
-	}
-	return UnstableSuggestNesResponse{}, nil
 }
 
 func (a agentFuncs) UnstableDisableProvider(ctx context.Context, params UnstableDisableProviderRequest) (UnstableDisableProviderResponse, error) {
@@ -335,13 +295,6 @@ func (a agentFuncs) UnstableSetProvider(ctx context.Context, params UnstableSetP
 		return a.UnstableSetProviderFunc(ctx, params)
 	}
 	return UnstableSetProviderResponse{}, nil
-}
-
-func (a agentFuncs) UnstableDeleteSession(ctx context.Context, params UnstableDeleteSessionRequest) (UnstableDeleteSessionResponse, error) {
-	if a.UnstableDeleteSessionFunc != nil {
-		return a.UnstableDeleteSessionFunc(ctx, params)
-	}
-	return UnstableDeleteSessionResponse{}, nil
 }
 
 func (a agentFuncs) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
@@ -369,6 +322,10 @@ func (a *forkOnlyUnstableAgent) Cancel(context.Context, CancelNotification) erro
 
 func (a *forkOnlyUnstableAgent) CloseSession(context.Context, CloseSessionRequest) (CloseSessionResponse, error) {
 	return CloseSessionResponse{}, nil
+}
+
+func (a *forkOnlyUnstableAgent) DeleteSession(context.Context, DeleteSessionRequest) (DeleteSessionResponse, error) {
+	return DeleteSessionResponse{}, nil
 }
 
 func (a *forkOnlyUnstableAgent) Logout(context.Context, LogoutRequest) (LogoutResponse, error) {
@@ -408,7 +365,8 @@ func TestAgentDispatch_AllowsPartialUnstableMethodImplementation(t *testing.T) {
 	agent := &forkOnlyUnstableAgent{}
 	conn := &AgentSideConnection{
 		agent:          agent,
-		sessionCancels: make(map[string]context.CancelFunc),
+		sessionCancels: make(map[sessionKey]*promptCancel),
+		sessionNewest:  make(map[sessionKey]uint64),
 	}
 
 	params, err := json.Marshal(UnstableForkSessionRequest{Cwd: "/tmp", SessionId: "source-session"})
@@ -433,6 +391,36 @@ func TestAgentDispatch_AllowsPartialUnstableMethodImplementation(t *testing.T) {
 	}
 }
 
+func TestClientSideConnection_DeleteSession(t *testing.T) {
+	c2aR, c2aW := io.Pipe()
+	a2cR, a2cW := io.Pipe()
+
+	var got DeleteSessionRequest
+	NewAgentSideConnection(agentFuncs{
+		DeleteSessionFunc: func(_ context.Context, p DeleteSessionRequest) (DeleteSessionResponse, error) {
+			got = p
+			return DeleteSessionResponse{Meta: Meta{"deleted": json.RawMessage("true")}}, nil
+		},
+	}, a2cW, c2aR)
+	c := NewClientSideConnection(&clientFuncs{}, c2aW, a2cR)
+	initializeClient(t, c)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	resp, err := c.DeleteSession(ctx, DeleteSessionRequest{SessionId: "sess-1"})
+	if err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	if got.SessionId != "sess-1" {
+		t.Fatalf("agent got session id %q, want %q", got.SessionId, "sess-1")
+	}
+	var deleted bool
+	if err := resp.Meta.Get("deleted", &deleted); err != nil || !deleted {
+		t.Fatalf("response _meta = %s, want deleted=true (%v)", resp.Meta["deleted"], err)
+	}
+}
+
 // Test bidirectional error handling similar to typescript/acp.test.ts
 func TestConnectionHandlesErrorsBidirectional(t *testing.T) {
 	ctx := context.Background()
@@ -452,9 +440,6 @@ func TestConnectionHandlesErrorsBidirectional(t *testing.T) {
 		SessionUpdateFunc: func(context.Context, SessionNotification) error { return nil },
 	}, c2aW, a2cR)
 	agentConn := NewAgentSideConnection(agentFuncs{
-		InitializeFunc: func(context.Context, InitializeRequest) (InitializeResponse, error) {
-			return InitializeResponse{}, &RequestError{Code: -32603, Message: "Failed to initialize"}
-		},
 		NewSessionFunc: func(context.Context, NewSessionRequest) (NewSessionResponse, error) {
 			return NewSessionResponse{}, &RequestError{Code: -32603, Message: "Failed to create session"}
 		},
@@ -475,9 +460,11 @@ func TestConnectionHandlesErrorsBidirectional(t *testing.T) {
 		t.Fatalf("expected error for writeTextFile, got nil")
 	}
 
-	// Agent->Client direction: expect error
-	if _, err := c.NewSession(ctx, NewSessionRequest{Cwd: "/test", McpServers: []McpServer{}}); err == nil {
-		t.Fatalf("expected error for newSession, got nil")
+	// Agent->Client direction: expect the agent's error
+	initializeClient(t, c)
+	var reqErr *RequestError
+	if _, err := c.NewSession(ctx, NewSessionRequest{Cwd: "/test", McpServers: []McpServer{}}); !errors.As(err, &reqErr) || reqErr.Code != -32603 {
+		t.Fatalf("newSession returned %v, want the agent's -32603", err)
 	}
 }
 
@@ -572,10 +559,7 @@ func TestConnectionHandlesMessageOrdering(t *testing.T) {
 			return ReadTextFileResponse{Content: "test content"}, nil
 		},
 		RequestPermissionFunc: func(_ context.Context, req RequestPermissionRequest) (RequestPermissionResponse, error) {
-			title := ""
-			if req.ToolCall.Title != nil {
-				title = *req.ToolCall.Title
-			}
+			title, _ := req.ToolCall.Title.Value()
 			push("requestPermission called: " + title)
 			return RequestPermissionResponse{Outcome: RequestPermissionOutcome{Selected: &RequestPermissionOutcomeSelected{OptionId: "allow"}}}, nil
 		},
@@ -606,6 +590,7 @@ func TestConnectionHandlesMessageOrdering(t *testing.T) {
 			return nil
 		},
 	}, a2cW, c2aR)
+	initializeClient(t, cs)
 
 	if _, err := cs.NewSession(context.Background(), NewSessionRequest{Cwd: "/test", McpServers: []McpServer{}}); err != nil {
 		t.Fatalf("newSession error: %v", err)
@@ -619,11 +604,11 @@ func TestConnectionHandlesMessageOrdering(t *testing.T) {
 	if _, err := as.RequestPermission(context.Background(), RequestPermissionRequest{
 		SessionId: "test-session",
 		ToolCall: ToolCallUpdate{
-			Title:      Ptr("Execute command"),
-			Kind:       ptr(ToolKindExecute),
-			Status:     ptr(ToolCallStatusPending),
+			Title:      PatchSet("Execute command"),
+			Kind:       PatchSet(ToolKindExecute),
+			Status:     PatchSet(ToolCallStatusPending),
 			ToolCallId: "tool-123",
-			Content:    []ToolCallContent{ToolContent(TextBlock("ls -la"))},
+			Content:    PatchSet([]ToolCallContent{ToolContent(TextBlock("ls -la"))}),
 		},
 		Options: []PermissionOption{
 			{Kind: "allow_once", Name: "Allow", OptionId: "allow"},
@@ -705,6 +690,7 @@ func TestConnectionHandlesNotifications(t *testing.T) {
 			return nil
 		},
 	}, a2cW, c2aR)
+	initializeClient(t, clientSide)
 
 	if err := agentSide.SessionUpdate(context.Background(), SessionNotification{
 		SessionId: "test-session",
@@ -879,85 +865,6 @@ func TestConnectionFailsFastOnNotificationQueueOverflow(t *testing.T) {
 	// Let queued work drain and ensure the notification barrier remains balanced.
 	close(releaseFirst)
 	waitForNotificationBarrierDrain(t, c, 1*time.Second)
-}
-
-func TestConnectionBackpressuresNotificationQueueOverflow(t *testing.T) {
-	const extraNotifications = 2
-
-	incomingR, incomingW := io.Pipe()
-	firstStarted := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	allHandled := make(chan struct{})
-	var handled atomic.Int64
-	wantHandled := int64(defaultMaxQueuedNotifications + extraNotifications + 1)
-
-	c := NewConnectionWithOptions(
-		func(context.Context, string, json.RawMessage) (any, *RequestError) {
-			current := handled.Add(1)
-			if current == 1 {
-				close(firstStarted)
-				<-releaseFirst
-			}
-			if current == wantHandled {
-				close(allHandled)
-			}
-			return nil, nil
-		},
-		io.Discard,
-		incomingR,
-		ConnectionOptions{NotificationQueueOverflow: NotificationQueueOverflowBlock},
-	)
-
-	if _, err := io.WriteString(incomingW, `{"jsonrpc":"2.0","method":"test/notify","params":{}}`+"\n"); err != nil {
-		t.Fatalf("write first notification: %v", err)
-	}
-	select {
-	case <-firstStarted:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for first notification handler to start")
-	}
-
-	writesDone := make(chan error, 1)
-	go func() {
-		for i := 0; i < defaultMaxQueuedNotifications+extraNotifications; i++ {
-			if _, err := io.WriteString(
-				incomingW,
-				`{"jsonrpc":"2.0","method":"test/notify","params":{}}`+"\n",
-			); err != nil {
-				writesDone <- err
-				return
-			}
-		}
-		writesDone <- nil
-	}()
-
-	select {
-	case <-c.Done():
-		t.Fatalf("connection closed under notification pressure: %v", context.Cause(c.ctx))
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	close(releaseFirst)
-	select {
-	case err := <-writesDone:
-		if err != nil {
-			t.Fatalf("write backpressured notifications: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timeout waiting for backpressured writes")
-	}
-	select {
-	case <-allHandled:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("handled %d notifications, want %d", handled.Load(), wantHandled)
-	}
-	if got := c.NotificationQueueStats().HighWaterMark; got != defaultMaxQueuedNotifications {
-		t.Fatalf("notification queue high-water mark = %d, want %d", got, defaultMaxQueuedNotifications)
-	}
-
-	if err := incomingW.Close(); err != nil {
-		t.Fatalf("close incoming writer: %v", err)
-	}
 }
 
 // Test initialize method behavior
@@ -1282,7 +1189,7 @@ func TestRequestHandlerCanMakeNestedRequest(t *testing.T) {
 				SessionId: p.SessionId,
 				ToolCall: ToolCallUpdate{
 					ToolCallId: "call_1",
-					Title:      Ptr("Test permission"),
+					Title:      PatchSet("Test permission"),
 				},
 				Options: []PermissionOption{
 					{Kind: PermissionOptionKindAllowOnce, Name: "Allow", OptionId: "allow"},
@@ -1343,6 +1250,10 @@ func (agentNoExtensions) CloseSession(ctx context.Context, params CloseSessionRe
 	return CloseSessionResponse{}, nil
 }
 
+func (agentNoExtensions) DeleteSession(ctx context.Context, params DeleteSessionRequest) (DeleteSessionResponse, error) {
+	return DeleteSessionResponse{}, nil
+}
+
 func (agentNoExtensions) NewSession(ctx context.Context, params NewSessionRequest) (NewSessionResponse, error) {
 	return NewSessionResponse{}, nil
 }
@@ -1389,6 +1300,7 @@ func TestExtensionMethods_ClientToAgentRequest(t *testing.T) {
 	_ = ag
 
 	c := NewClientSideConnection(&clientFuncs{}, c2aW, a2cR)
+	initializeClient(t, c)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
@@ -1412,6 +1324,7 @@ func TestExtensionMethods_UnknownRequest_ReturnsMethodNotFound(t *testing.T) {
 
 	NewAgentSideConnection(agentNoExtensions{}, a2cW, c2aR)
 	c := NewClientSideConnection(&clientFuncs{}, c2aW, a2cR)
+	initializeClient(t, c)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
@@ -1446,6 +1359,7 @@ func TestExtensionMethods_UnknownNotification_DoesNotLog(t *testing.T) {
 	ag.SetLogger(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	c := NewClientSideConnection(&clientFuncs{}, c2aW, a2cR)
+	initializeClient(t, c)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()

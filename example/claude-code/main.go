@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -20,6 +21,9 @@ import (
 
 type replClient struct {
 	autoApprove bool
+	// input carries the lines of os.Stdin. The REPL loop and permission
+	// prompts both read from it, so neither one buffers lines the other needs.
+	input <-chan string
 }
 
 var _ acp.Client = (*replClient)(nil)
@@ -38,21 +42,20 @@ func (c *replClient) RequestPermission(ctx context.Context, params acp.RequestPe
 		return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
 	}
 
-	title := ""
-	if params.ToolCall.Title != nil {
-		title = *params.ToolCall.Title
-	}
+	title, _ := params.ToolCall.Title.Value()
 	fmt.Printf("\n🔐 Permission requested: %s\n", title)
 	fmt.Println("\nOptions:")
 	for i, opt := range params.Options {
 		fmt.Printf("   %d. %s (%s)\n", i+1, opt.Name, opt.Kind)
 	}
-	reader := bufio.NewReader(os.Stdin)
 	for {
 		fmt.Printf("\nChoose an option: ")
-		line, _ := reader.ReadString('\n')
+		line, ok := <-c.input
 		line = strings.TrimSpace(line)
 		if line == "" {
+			if !ok {
+				return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
+			}
 			continue
 		}
 		idx := -1
@@ -76,7 +79,8 @@ func (c *replClient) SessionUpdate(ctx context.Context, params acp.SessionNotifi
 	case u.ToolCall != nil:
 		fmt.Printf("\n🔧 %s (%s)\n", u.ToolCall.Title, u.ToolCall.Status)
 	case u.ToolCallUpdate != nil:
-		fmt.Printf("\n🔧 Tool call `%s` updated: %v\n\n", u.ToolCallUpdate.ToolCallId, u.ToolCallUpdate.Status)
+		status, _ := u.ToolCallUpdate.Status.Value()
+		fmt.Printf("\n🔧 Tool call `%s` updated: %s\n\n", u.ToolCallUpdate.ToolCallId, status)
 	case u.Plan != nil:
 		fmt.Println("[plan update]")
 	case u.AgentThoughtChunk != nil:
@@ -118,15 +122,15 @@ func (c *replClient) ReadTextFile(ctx context.Context, params acp.ReadTextFileRe
 	content := string(b)
 	if params.Line != nil || params.Limit != nil {
 		lines := strings.Split(content, "\n")
+		// Line and Limit are uint32, which an int on a 32-bit target cannot
+		// hold: clamp them to the lines before converting.
 		start := 0
 		if params.Line != nil && *params.Line > 0 {
-			start = min(max(*params.Line-1, 0), len(lines))
+			start = int(min(uint64(*params.Line-1), uint64(len(lines))))
 		}
 		end := len(lines)
 		if params.Limit != nil && *params.Limit > 0 {
-			if start+*params.Limit < end {
-				end = start + *params.Limit
-			}
+			end = start + int(min(uint64(*params.Limit), uint64(end-start)))
 		}
 		content = strings.Join(lines[start:end], "\n")
 	}
@@ -156,6 +160,17 @@ func (c *replClient) WaitForTerminalExit(ctx context.Context, params acp.WaitFor
 }
 
 // KillTerminal implements acp.Client.
+// CreateElicitation implements acp.Client. This client does not advertise
+// the elicitation capability, so the agent should not ask.
+func (c *replClient) CreateElicitation(ctx context.Context, params acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, acp.NewMethodNotFound(acp.ClientMethodElicitationCreate)
+}
+
+// CompleteElicitation implements acp.Client.
+func (c *replClient) CompleteElicitation(ctx context.Context, params acp.CompleteElicitationNotification) error {
+	return nil
+}
+
 func (c *replClient) KillTerminal(ctx context.Context, params acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
 	fmt.Printf("[Client] KillTerminal: %v\n", params)
 	return acp.KillTerminalResponse{}, nil
@@ -168,7 +183,7 @@ func main() {
 	// Invoke Claude Code via npx
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "-y", "@zed-industries/claude-code-acp@latest")
+	cmd := exec.CommandContext(ctx, "npx", "-y", "@agentclientprotocol/claude-agent-acp@latest")
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -186,7 +201,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := &replClient{autoApprove: *yolo}
+	input := readLines(os.Stdin)
+	client := &replClient{autoApprove: *yolo, input: input}
 	conn := acp.NewClientSideConnection(client, stdin, stdout)
 	conn.SetLogger(slog.Default())
 
@@ -228,13 +244,13 @@ func main() {
 	fmt.Printf("📝 Created session: %s\n", newSess.SessionId)
 
 	fmt.Println("Type a message and press Enter to send. Commands: :cancel, :exit")
-	scanner := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Print("> ")
-		if !scanner.Scan() {
+		line, ok := <-input
+		if !ok {
 			break
 		}
-		line := strings.TrimSpace(scanner.Text())
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -265,6 +281,20 @@ func main() {
 	}
 
 	_ = cmd.Process.Kill()
+}
+
+// readLines reads r line by line on one goroutine and sends each line on the
+// returned channel. It closes the channel at EOF or on a read error.
+func readLines(r io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	return lines
 }
 
 func mustCwd() string {

@@ -12,15 +12,18 @@ type ClientSideConnection struct {
 }
 
 // NewClientSideConnection creates a new client-side connection bound to the
-// provided Client implementation.
-func NewClientSideConnection(client Client, peerInput io.Writer, peerOutput io.Reader) *ClientSideConnection {
+// provided Client implementation. opts set the limits on what it holds from
+// the peer (see ConnectionOption).
+func NewClientSideConnection(client Client, peerInput io.Writer, peerOutput io.Reader, opts ...ConnectionOption) *ClientSideConnection {
 	csc := &ClientSideConnection{}
 	csc.client = client
-	csc.conn = NewConnection(csc.handleWithExtensions, peerInput, peerOutput)
+	csc.conn = NewConnection(csc.handleWithExtensions, peerInput, peerOutput, opts...)
 	return csc
 }
 
-// Done exposes a channel that closes when the peer disconnects.
+// Done exposes a channel that closes when the peer disconnects. It does not
+// end a write blocked on a peer that stopped reading. Closing the agent's
+// stdin, or ending the agent process, does (see NewConnection).
 func (c *ClientSideConnection) Done() <-chan struct{} { return c.conn.Done() }
 
 // SetLogger directs connection diagnostics to the provided logger.
