@@ -165,7 +165,8 @@ func TestCompare_AllowsAdditions(t *testing.T) {
 		defs["Prefs"].Properties["color"] = str()
 		// The catch-all keeps a new member out of its other members.
 		defs["Event"].AnyOf[2].Properties["note"] = str()
-		// The local type that mirrors Note gains a field.
+		// A draft default and the total patch must preserve the stable
+		// encoder for both Pinned and Text.
 		defs["Note"].Properties["mood"] = &load.Definition{Type: "string", Default: "calm", DefaultOnError: true}
 		// MarshalJSON writes its fields on more lines.
 		defs["Tags"].Properties["more"] = &load.Definition{Type: []any{"array", "null"}, Items: str()}

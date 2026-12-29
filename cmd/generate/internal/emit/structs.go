@@ -350,10 +350,11 @@ func (b *typesBuilder) emitStruct(name string, fields []ir.Field, nestedTypeName
 				// when the field is unset or nil.
 				var shadow []Code
 				values := Dict{}
-				// If only draft additions need pointers, embed the original
-				// fields. This leaves the stable JSON encoding unchanged.
+				// Embed the original fields if only draft additions need a
+				// custom encoder. emitFillNil already applied their defaults.
 				draftOnly := !open && !slices.ContainsFunc(plans, func(p fieldPlan) bool {
-					return p.hasFallback() || p.encodesPointer() && !strings.HasPrefix(p.field.Def.Description, "**UNSTABLE**")
+					needsEncoder := p.hasFallback() || p.encodesPointer()
+					return needsEncoder && !strings.HasPrefix(p.field.Def.Description, "**UNSTABLE**")
 				})
 				if draftOnly {
 					g.Type().Id("base").Id("Alias")
