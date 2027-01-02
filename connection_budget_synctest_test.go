@@ -5,14 +5,22 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
-// The module supports Go 1.21. Go 1.25 adds a virtual clock for long stalls.
+// The Go 1.21 module defaults to asynchronous timer channels. The virtual
+// clock needs synchronous channels on Go 1.25 and 1.26.
+func testNotificationClock(t *testing.T, run func(*testing.T)) {
+	t.Helper()
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",asynctimerchan=0")
+	synctest.Test(t, run)
+}
+
 func TestConnectionBudget_SlowHandlerRecovers(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	testNotificationClock(t, func(t *testing.T) {
 		p := newBudgetPeer(t)
 		g := newGate(t, "session/update")
 		line := notificationLine(t, g.method, 128)
@@ -36,7 +44,7 @@ func TestConnectionBudget_SlowHandlerRecovers(t *testing.T) {
 }
 
 func TestConnectionBudget_ProgressRestartsByteWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	testNotificationClock(t, func(t *testing.T) {
 		p := newBudgetPeer(t)
 		var delivered int
 		handler := func(_ context.Context, method string, _ json.RawMessage) (any, *RequestError) {
