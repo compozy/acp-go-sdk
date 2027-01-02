@@ -1079,15 +1079,125 @@ func TestConnectionBudget_Backpressure(t *testing.T) {
 			}
 		})
 	}
-	t.Run("byte limit still applies", func(t *testing.T) {
+	t.Run("a single notification over budget closes immediately", func(t *testing.T) {
 		p := newBudgetPeer(t)
 		g := newGate(t, "_block")
 		line := notificationLine(t, "_block", 128)
-		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()), WithNotificationBackpressure())
-		writes := p.writeAll(line, 1, 2)
-		waitDone(t, c.Done())
+		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()-1), WithNotificationBackpressure())
+		writes := p.writeAll(line, 1, 1)
+		select {
+		case <-c.Done():
+		case <-time.After(time.Second):
+			t.Fatal("an oversized notification waited for bytes")
+		}
 		p.cutOff(writes)
 		if !errors.Is(c.Cause(), errByteBudgetExceeded) {
+			t.Fatalf("disconnect = %v", c.Cause())
+		}
+		g.open()
+		waitHeld(t, c, 0, 0)
+	})
+	waitPaused := func(t *testing.T, c *Connection) {
+		t.Helper()
+		waitUntil(t, "the reader waits for notification capacity", func() bool {
+			c.notifyMu.Lock()
+			defer c.notifyMu.Unlock()
+			return c.notificationWaiting
+		})
+	}
+	t.Run("a load response and a permission request follow all updates", func(t *testing.T) {
+		p := newBudgetPeer(t)
+		g := newGate(t, "session/update")
+		const count = 12
+		line := notificationLine(t, g.method, 128)
+		handler := func(ctx context.Context, method string, params json.RawMessage) (any, *RequestError) {
+			switch method {
+			case g.method:
+				want := lineID(int(g.entered.Load()) + 1)
+				if !bytes.Contains(params, []byte(want)) {
+					t.Errorf("update = %s, want %s", params, want)
+				}
+			case "session/request_permission":
+				if got := g.entered.Load(); got != count {
+					t.Errorf("permission after %d updates, want %d", got, count)
+				}
+			}
+			return g.handler(ctx, method, params)
+		}
+		c := newBudgetConnection(t, p, handler, WithByteBudget(2*line.size()), WithNotificationBackpressure())
+		load, err := c.sendRequest("session/load", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := p.reply()
+		if req.Method != "session/load" || req.ID == nil {
+			t.Fatalf("load request = %+v", req)
+		}
+		writes := p.writeAll(line, 1, count)
+		waitPaused(t, c)
+		waitHeld(t, c, 2*line.size(), 0)
+		if !isOpen(writes) || !isOpen(c.Done()) {
+			t.Fatal("the reader did not stop at the byte budget")
+		}
+		g.open()
+		waitDone(t, writes)
+		waitDone(t, p.writeLines(requestLine(t, "session/request_permission", 128).number(1),
+			fmt.Appendf(nil, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\n", *req.ID)))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, err := load.wait(ctx); err != nil || g.entered.Load() != count {
+			t.Fatalf("load after %d updates: %v", g.entered.Load(), err)
+		}
+		if reply := p.reply(); replyID(t, reply) != lineID(1) || reply.Error != nil {
+			t.Fatalf("permission reply = %+v", reply)
+		}
+		waitHeld(t, c, 0, 0)
+		if stats := c.NotificationQueueStats(); stats.HighWaterMark > 2 || !isOpen(c.Done()) {
+			t.Fatalf("queue = %+v, disconnect = %v", stats, c.Cause())
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		limit ConnectionOption
+	}{
+		{"canceling the transport wakes a byte wait", WithByteBudget(128)},
+		{"canceling the transport wakes a slot wait", WithMaxQueuedNotifications(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newBudgetPeer(t)
+			g := newGate(t, "_block")
+			line := notificationLine(t, g.method, 128)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := newBudgetConnection(t, p, g.handler, tc.limit, WithNotificationBackpressureContext(ctx, time.Minute))
+			writes := p.writeAll(line, 1, 3)
+			waitPaused(t, c)
+			cancel()
+			select {
+			case <-c.Done():
+				if !errors.Is(c.Cause(), context.Canceled) {
+					t.Fatalf("disconnect = %v", c.Cause())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the reader did not wake on transport cancellation")
+			}
+			p.cutOff(writes)
+			g.open()
+			waitHeld(t, c, 0, 0)
+		})
+	}
+	t.Run("a stalled handler cannot hide a peer exit forever", func(t *testing.T) {
+		p := newBudgetPeer(t)
+		g := newGate(t, "_block")
+		line := notificationLine(t, g.method, 128)
+		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()), WithNotificationBackpressureContext(context.Background(), 250*time.Millisecond))
+		waitDone(t, p.writeAll(line, 1, 2))
+		waitPaused(t, c)
+		if err := p.inW.Close(); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, c.Done())
+		if !errors.Is(c.Cause(), errNotificationByteStall) {
 			t.Fatalf("disconnect = %v", c.Cause())
 		}
 		g.open()
@@ -1139,40 +1249,49 @@ func TestConnectionBudget_Backpressure(t *testing.T) {
 		}
 		waitHeld(t, c, 0, 0)
 	})
-	t.Run("a handler waits on the peer", func(t *testing.T) {
-		p := newBudgetPeer(t)
-		started, send := make(chan struct{}), make(chan struct{})
-		allow := sync.OnceFunc(func() { close(send) })
-		t.Cleanup(allow)
-		done := make(chan error, 1)
-		var c *Connection
-		handler := func(ctx context.Context, method string, _ json.RawMessage) (any, *RequestError) {
-			if method == "_nested" {
-				close(started)
-				<-send
-				done <- c.SendRequestNoResult(ctx, "_reply", nil)
+	for _, tc := range []struct {
+		name  string
+		limit ConnectionOption
+		want  error
+	}{
+		{"a handler waits on the peer with a full queue", WithMaxQueuedNotifications(1), errNotificationQueueOverflow},
+		{"a handler waits on the peer with no free bytes", WithByteBudget(256), errByteBudgetExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newBudgetPeer(t)
+			started, send := make(chan struct{}), make(chan struct{})
+			allow := sync.OnceFunc(func() { close(send) })
+			t.Cleanup(allow)
+			done := make(chan error, 1)
+			var c *Connection
+			handler := func(ctx context.Context, method string, _ json.RawMessage) (any, *RequestError) {
+				if method == "_nested" {
+					close(started)
+					<-send
+					done <- c.SendRequestNoResult(ctx, "_reply", nil)
+				}
+				return nil, nil
 			}
-			return nil, nil
-		}
-		c = newBudgetConnection(t, p, handler, WithMaxQueuedNotifications(1), WithNotificationBackpressure())
-		line := notificationLine(t, "_nested", 128)
-		p.write(line.number(1))
-		waitDone(t, started)
-		writes := p.writeAll(notificationLine(t, "_other", 128), 2, 3)
-		waitHeld(t, c, 3*line.size(), 0)
-		allow()
-		if request := p.reply(); request.Method != "_reply" {
-			t.Fatalf("nested request = %#v", request)
-		}
-		select {
-		case err := <-done:
-			if err == nil || !errors.Is(c.Cause(), errNotificationQueueOverflow) {
-				t.Fatalf("nested request error = %v, disconnect = %v", err, c.Cause())
+			c = newBudgetConnection(t, p, handler, tc.limit, WithNotificationBackpressure())
+			line := notificationLine(t, "_nested", 128)
+			p.write(line.number(1))
+			waitDone(t, started)
+			writes := p.writeAll(notificationLine(t, "_other", 128), 2, 3)
+			waitPaused(t, c)
+			allow()
+			if request := p.reply(); request.Method != "_reply" {
+				t.Fatalf("nested request = %#v", request)
 			}
-		case <-time.After(time.Second):
-			t.Fatal("the saturated reader blocked the peer response")
-		}
-		p.cutOff(writes)
-		waitHeld(t, c, 0, 0)
-	})
+			select {
+			case err := <-done:
+				if err == nil || !errors.Is(c.Cause(), tc.want) {
+					t.Fatalf("nested request error = %v, disconnect = %v", err, c.Cause())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the saturated reader blocked the peer response")
+			}
+			p.cutOff(writes)
+			waitHeld(t, c, 0, 0)
+		})
+	}
 }
