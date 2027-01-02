@@ -320,7 +320,7 @@ The rows list each property whose format is narrower than `int64`, from the gene
 
 `NewAgentSideConnection`, `NewClientSideConnection` and `NewConnection` take options after the reader: `opts ...ConnectionOption`. A call compiles as before. Code that stores one of them in a variable or a field of the v0.20.0 function type, such as `var newConn func(acp.Agent, io.Writer, io.Reader) *acp.AgentSideConnection = acp.NewAgentSideConnection`, stops compiling: wrap the call in a function literal.
 
-Every connection now limits the requests that it holds from the peer. A request that does not fit the byte budget (`WithByteBudget`, 64 MiB by default) or that arrives while the connection holds 1024 requests (`WithMaxInboundRequests`) gets a `-32603` reply, and its handler does not run. A notification that does not fit the byte budget closes the connection. `WithMaxQueuedNotifications` sets the queue of waiting notifications, which v0.20.0 fixed at 1024.
+Every connection now limits the requests that it holds from the peer. A request that does not fit the byte budget (`WithByteBudget`, 64 MiB by default) or that arrives while the connection holds 1024 requests (`WithMaxInboundRequests`) gets a `-32603` reply, and its handler does not run. By default, a notification that does not fit the byte budget closes the connection. Use `WithNotificationBackpressure()` to wait for earlier handlers to release bytes or queue slots. A single notification above the byte budget still closes the connection. `WithMaxQueuedNotifications` sets the queue of waiting notifications, which v0.20.0 fixed at 1024.
 
 ## Log attributes
 

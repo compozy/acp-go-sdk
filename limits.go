@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -20,7 +21,7 @@ type connectionConfig struct {
 	byteBudget               int
 	maxInboundRequests       int
 	maxQueuedNotifications   int
-	notificationBackpressure bool
+	notificationBackpressure context.Context
 	hooks                    connectionHooks
 }
 
@@ -39,8 +40,10 @@ const (
 // second time to find the request by id. A request is held until its reply is
 // written, a notification until its handler returns, and a rejection until it
 // is written. A request that does not fit gets a -32603 reply. A notification
-// that does not fit closes the connection, and so does a rejection, unless no
-// other rejection waits. Responses to this side's own requests do not count,
+// that does not fit closes the connection by default. WithNotificationBackpressure
+// lets the reader wait for earlier notifications to release bytes. A rejection
+// that does not fit closes the connection unless no other rejection waits.
+// Responses to this side's own requests do not count,
 // nor does the line that the connection is reading, which can be up to 10 MiB.
 // The default is 64 MiB. WithByteBudget panics if n < 1.
 func WithByteBudget(n int) ConnectionOption {

@@ -178,7 +178,7 @@ type Connection struct {
 	// notificationQueue serializes notification processing to maintain order.
 	// It is bounded to keep memory usage predictable.
 	notificationQueue        chan queuedNotification
-	notificationBackpressure bool
+	notificationBackpressure context.Context
 	notificationHighWater    int  // guarded by notifyMu
 	notificationWaiting      bool // guarded by notifyMu
 	// Only synchronous requests from the current handler need an immediate
@@ -224,8 +224,8 @@ func withHooks(h connectionHooks) ConnectionOption {
 // that arrived before the request. MethodHandler lists these rules and their
 // exceptions. opts set the limits on what it holds from the peer: a request
 // over a limit gets a -32603 reply instead of a handler call, and a
-// notification over the byte budget closes the connection.
-// WithNotificationBackpressure can delay the reader when the queue is full.
+// notification over the byte budget closes the connection by default.
+// WithNotificationBackpressure lets the reader wait for bytes or a queue slot.
 //
 // The connection never closes peerInput or peerOutput. A write to a peer that
 // stopped reading blocks, and every later write waits behind it: a handler's
@@ -689,9 +689,13 @@ func (c *Connection) receive() {
 				continue
 			}
 
-			if !c.budget.holdNotification(size) {
-				c.log(slog.LevelError, "notification does not fit the byte budget; closing connection", "err", errByteBudgetExceeded, "method", msg.Method, "size", size, "budget", c.budget.maxBytes)
-				c.shutdownReceive(errByteBudgetExceeded)
+			c.notifyMu.Lock()
+			if err := c.waitForNotificationSlot(size); err != nil {
+				c.notifyMu.Unlock()
+				if errors.Is(err, errByteBudgetExceeded) {
+					c.log(slog.LevelError, "notification does not fit the byte budget; closing connection", "err", err, "method", msg.Method, "size", size, "budget", c.budget.maxBytes)
+				}
+				c.shutdownReceive(err)
 				return
 			}
 
@@ -699,10 +703,6 @@ func (c *Connection) receive() {
 			// the response-scoped barrier boundary for requests that observe later responses.
 			m := msg
 			c.inboundMessages++
-			c.notifyMu.Lock()
-			if c.notificationBackpressure && len(c.notificationQueue) == cap(c.notificationQueue) {
-				c.waitForNotificationSlot()
-			}
 			c.lastEnqueuedNotificationSeq++
 			seq := c.lastEnqueuedNotificationSeq
 			select {
@@ -774,7 +774,7 @@ func (c *Connection) shutdownReceive(cause error) {
 // It terminates when notificationQueue is closed (e.g. on disconnect in receive()).
 func (c *Connection) processNotifications() {
 	for queued := range c.notificationQueue {
-		if c.notificationBackpressure {
+		if c.notificationBackpressure != nil {
 			c.wakeNotificationReader()
 		}
 		handlerCtx := context.WithValue(c.inboundCtx, handlingNotificationKey{}, handlingNotification{conn: c, seq: queued.seq, arrival: queued.arrival})
