@@ -179,6 +179,7 @@ type Connection struct {
 	// It is bounded to keep memory usage predictable.
 	notificationQueue        chan queuedNotification
 	notificationBackpressure context.Context
+	notificationStallLimit   time.Duration
 	notificationHighWater    int  // guarded by notifyMu
 	notificationWaiting      bool // guarded by notifyMu
 	// Only synchronous requests from the current handler need an immediate
@@ -275,6 +276,7 @@ func NewConnection(handler MethodHandler, peerInput io.Writer, peerOutput io.Rea
 		hooks:               cfg.hooks,
 
 		notificationBackpressure: cfg.notificationBackpressure,
+		notificationStallLimit:   cfg.notificationStallLimit,
 	}
 	c.notifyCond = sync.NewCond(&c.notifyMu)
 	go func() {
@@ -689,20 +691,33 @@ func (c *Connection) receive() {
 				continue
 			}
 
-			c.notifyMu.Lock()
-			if err := c.waitForNotificationSlot(size); err != nil {
-				c.notifyMu.Unlock()
-				if errors.Is(err, errByteBudgetExceeded) {
-					c.log(slog.LevelError, "notification does not fit the byte budget; closing connection", "err", err, "method", msg.Method, "size", size, "budget", c.budget.maxBytes)
+			if !c.budget.holdNotification(size) {
+				if err := c.waitForNotificationBytes(size); err != nil {
+					switch err {
+					case errByteBudgetExceeded:
+						c.log(slog.LevelError, "notification does not fit the byte budget; closing connection", "err", err, "method", msg.Method, "size", size, "budget", c.budget.maxBytes)
+					case errNotificationByteStall:
+						c.log(slog.LevelError, "notification byte wait timed out", "method", msg.Method, "limit", c.notificationStallLimit)
+					}
+					c.shutdownReceive(err)
+					return
 				}
-				c.shutdownReceive(err)
-				return
 			}
 
 			// Queue the notification for sequential processing. The sequence number marks
 			// the response-scoped barrier boundary for requests that observe later responses.
 			m := msg
 			c.inboundMessages++
+			c.notifyMu.Lock()
+			if c.notificationBackpressure != nil && len(c.notificationQueue) == cap(c.notificationQueue) {
+				c.waitForNotificationSlot()
+				if cause := context.Cause(c.notificationBackpressure); cause != nil {
+					c.notifyMu.Unlock()
+					c.budget.releaseNotification(size)
+					c.shutdownReceive(cause)
+					return
+				}
+			}
 			c.lastEnqueuedNotificationSeq++
 			seq := c.lastEnqueuedNotificationSeq
 			select {

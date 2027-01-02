@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // ConnectionOption configures the limits of a Connection, an
@@ -22,6 +23,7 @@ type connectionConfig struct {
 	maxInboundRequests       int
 	maxQueuedNotifications   int
 	notificationBackpressure context.Context
+	notificationStallLimit   time.Duration
 	hooks                    connectionHooks
 }
 

@@ -2,79 +2,96 @@ package acp
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
 // WithNotificationBackpressure lets the reader wait for bytes or a queue slot.
 // During the wait, the reader cannot process later messages, including cancellation.
 // A single notification larger than the budget closes the connection immediately.
-// A wait closes the connection after five seconds or when a synchronous request
-// from the running notification handler needs a peer response.
+// A five-second stall closes the connection. So does a synchronous request
+// from the running handler that needs a peer response during a stall.
 func WithNotificationBackpressure() ConnectionOption {
-	return WithNotificationBackpressureContext(context.Background())
+	return WithNotificationBackpressureContext(context.Background(), notificationQueueDrainTimeout)
 }
 
-// WithNotificationBackpressureContext also ends a blocked wait and closes the
-// connection when ctx ends. Use the transport lifetime, not a request context.
-// The owner must still close the transport to interrupt a blocked Read or Write.
-func WithNotificationBackpressureContext(ctx context.Context) ConnectionOption {
-	return func(cfg *connectionConfig) { cfg.notificationBackpressure = ctx }
-}
-
-// The sole reader holds notifyMu until it assigns the sequence number.
-// A dequeue frees a slot. Handler completion releases bytes and signals notifyCond.
-// Neither path holds the budget lock while acquiring notifyMu.
-func (c *Connection) waitForNotificationSlot(size int) error {
-	if size > c.budget.maxBytes {
-		return errByteBudgetExceeded
+// WithNotificationBackpressureContext enables backpressure with a positive
+// time limit for each stall. Each completed handler restarts the byte wait.
+// A synchronous peer wait from the running handler or cancellation of ctx
+// interrupts the wait immediately.
+// Use the transport lifetime. Close the transport to interrupt Read or Write.
+func WithNotificationBackpressureContext(ctx context.Context, stallLimit time.Duration) ConnectionOption {
+	if ctx == nil || stallLimit <= 0 {
+		panic("acp: notification backpressure requires a context and a positive time limit")
 	}
-	held := c.budget.holdNotification(size)
+	return func(cfg *connectionConfig) {
+		cfg.notificationBackpressure = ctx
+		cfg.notificationStallLimit = stallLimit
+	}
+}
+
+var errNotificationByteStall = fmt.Errorf("notification handlers stopped releasing bytes: %w", errByteBudgetExceeded)
+
+// The sole reader retries the reservation under notifyMu. Handler completion
+// releases the bytes before it signals notifyCond. A large frame can require
+// several completions. Unrelated broadcasts must not extend the deadline.
+func (c *Connection) waitForNotificationBytes(size int) error {
 	ctx := c.notificationBackpressure
-	if held && (ctx == nil || len(c.notificationQueue) < cap(c.notificationQueue)) {
-		return nil
-	}
-	if ctx == nil {
+	if ctx == nil || size > c.budget.maxBytes {
 		return errByteBudgetExceeded
 	}
-
-	if len(c.notificationQueue) == cap(c.notificationQueue) {
-		c.notificationHighWater = cap(c.notificationQueue)
-	}
+	c.notifyMu.Lock()
+	defer c.notifyMu.Unlock()
 	c.notificationWaiting = true
 	defer func() { c.notificationWaiting = false }()
 	stop := context.AfterFunc(ctx, c.wakeNotificationReader)
 	defer stop()
+	completed := c.completedNotificationSeq
+	deadline := time.Now().Add(c.notificationStallLimit)
+	for {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if cause := context.Cause(c.ctx); cause != nil {
+			return cause
+		}
+		if c.budget.holdNotification(size) {
+			return nil
+		}
+		if c.syncPeerWaits > 0 {
+			return errByteBudgetExceeded
+		}
+		if completed != c.completedNotificationSeq {
+			completed = c.completedNotificationSeq
+			deadline = time.Now().Add(c.notificationStallLimit)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errNotificationByteStall
+		}
+		timer := time.AfterFunc(remaining, c.wakeNotificationReader)
+		c.notifyCond.Wait()
+		timer.Stop()
+	}
+}
+
+// The caller holds notifyMu. A dequeue frees a slot before the next handler starts.
+func (c *Connection) waitForNotificationSlot() {
+	c.notificationHighWater = cap(c.notificationQueue)
+	c.notificationWaiting = true
+	defer func() { c.notificationWaiting = false }()
 	expired := false
-	timer := time.AfterFunc(notificationQueueDrainTimeout, func() {
+	expire := func() {
 		c.notifyMu.Lock()
 		expired = true
 		c.notifyCond.Broadcast()
 		c.notifyMu.Unlock()
-	})
+	}
+	stop := context.AfterFunc(c.notificationBackpressure, expire)
+	defer stop()
+	timer := time.AfterFunc(c.notificationStallLimit, expire)
 	defer timer.Stop()
-	for {
-		if ctx.Err() != nil || c.ctx.Err() != nil {
-			if held {
-				c.budget.releaseNotification(size)
-			}
-			if cause := context.Cause(ctx); cause != nil {
-				return cause
-			}
-			return context.Cause(c.ctx)
-		}
-		if !held {
-			held = c.budget.holdNotification(size)
-		}
-		if held && len(c.notificationQueue) < cap(c.notificationQueue) {
-			return nil
-		}
-		if expired || c.syncPeerWaits > 0 {
-			if !held {
-				return errByteBudgetExceeded
-			}
-			// The ordinary nonblocking send handles a queue that remains full.
-			return nil
-		}
+	for !expired && len(c.notificationQueue) == cap(c.notificationQueue) && c.syncPeerWaits == 0 {
 		c.notifyCond.Wait()
 	}
 }

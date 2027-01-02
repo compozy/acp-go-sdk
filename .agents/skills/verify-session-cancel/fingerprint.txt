@@ -5,11 +5,11 @@ adbd7e72f96941a3a24be4208efd4751d5772745bfc8b43a85777055522d7f8f  agent.go|func 
 85ba1ceb0a7349763c030d155eab1800cce9489d213714d446be275908feb08f  agent_gen.go|	case AgentMethodSessionCancel:
 4c1c05136ce1b6e1ca98ce4f00ad00e45f9f6da87951f099ee4598b91a949858  agent_gen.go|	case AgentMethodSessionPrompt:
 1b684a9aaa24bfd6d5d3245f06030e6ed5dd37b474804d9ef31b52c1cc890a13  extensions.go|func (a *AgentSideConnection) handleWithExtensions(
-9b2323cda6088d3a4ab27e28f988e313d04406b522f3d7702adbd9ca947e2270  connection.go|func NewConnection(
+651eae3b65be983f96ffdf49fb4bd3eee2474a4de4565d1741c75e4265d3f8b9  connection.go|func NewConnection(
 edb3eeb64a845734dc70d72f8447b16ffb70ec435787dba498a715d5a4008a45  connection.go|func (c *Connection) notificationSeq(
 ffa1b899dba9ef6c4f71ba020c7bf0c80f4fc275039f6e0260024f6c0922bd4b  connection.go|func (c *Connection) messageArrival(
-9e6e8d68ec91f75a0ce17ddab0eef12aafabe8c51df790772eacc52a3d8cada7  connection.go|func (c *Connection) receive(
-59b34a80dd0a9ce45b86dd63743812165144126540a4dc138022fafbb384a0b7  connection_backpressure.go|func (c *Connection) waitForNotificationSlot(
+30bdf4db2999976cdd0d723f89335aa01ddc9a150e29138c7754fd6deeb7acf6  connection.go|func (c *Connection) receive(
+54c712e59f12a02664524e5442a3b906663b227ba99036b0e2fea058e5cb3af6  connection_backpressure.go|func (c *Connection) waitForNotificationSlot(
 f4d9a61428b01d9da3be0b1c4688353fa909749f8c6c889340933d04d0821e13  connection_backpressure.go|func (c *Connection) wakeNotificationReader(
 07c7c78ffa3165acd03469a52488a87b57b8fdeb78a66bf0e0a3eaf41a8bd1e6  connection_async.go|func SendRequestAsync[T any](c *Connection,
 fe3608077c2d5069440420f385450b081d0dcc530680a0df286845ab45c78c4b  connection.go|func (c *Connection) processNotifications(

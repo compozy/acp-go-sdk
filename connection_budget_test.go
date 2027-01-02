@@ -1099,7 +1099,7 @@ func TestConnectionBudget_Backpressure(t *testing.T) {
 	})
 	waitPaused := func(t *testing.T, c *Connection) {
 		t.Helper()
-		waitUntil(t, "the reader waits for bytes", func() bool {
+		waitUntil(t, "the reader waits for notification capacity", func() bool {
 			c.notifyMu.Lock()
 			defer c.notifyMu.Unlock()
 			return c.notificationWaiting
@@ -1156,40 +1156,48 @@ func TestConnectionBudget_Backpressure(t *testing.T) {
 			t.Fatalf("queue = %+v, disconnect = %v", stats, c.Cause())
 		}
 	})
-	t.Run("canceling the transport wakes a byte wait", func(t *testing.T) {
-		p := newBudgetPeer(t)
-		g := newGate(t, "_block")
-		line := notificationLine(t, g.method, 128)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()), WithNotificationBackpressureContext(ctx))
-		writes := p.writeAll(line, 1, 2)
-		waitPaused(t, c)
-		cancel()
-		select {
-		case <-c.Done():
-			if !errors.Is(c.Cause(), context.Canceled) {
-				t.Fatalf("disconnect = %v", c.Cause())
+	for _, tc := range []struct {
+		name  string
+		limit ConnectionOption
+	}{
+		{"canceling the transport wakes a byte wait", WithByteBudget(128)},
+		{"canceling the transport wakes a slot wait", WithMaxQueuedNotifications(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newBudgetPeer(t)
+			g := newGate(t, "_block")
+			line := notificationLine(t, g.method, 128)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := newBudgetConnection(t, p, g.handler, tc.limit, WithNotificationBackpressureContext(ctx, time.Minute))
+			writes := p.writeAll(line, 1, 3)
+			waitPaused(t, c)
+			cancel()
+			select {
+			case <-c.Done():
+				if !errors.Is(c.Cause(), context.Canceled) {
+					t.Fatalf("disconnect = %v", c.Cause())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the reader did not wake on transport cancellation")
 			}
-		case <-time.After(time.Second):
-			t.Fatal("the reader did not wake on transport cancellation")
-		}
-		p.cutOff(writes)
-		g.open()
-		waitHeld(t, c, 0, 0)
-	})
+			p.cutOff(writes)
+			g.open()
+			waitHeld(t, c, 0, 0)
+		})
+	}
 	t.Run("a stalled handler cannot hide a peer exit forever", func(t *testing.T) {
 		p := newBudgetPeer(t)
 		g := newGate(t, "_block")
 		line := notificationLine(t, g.method, 128)
-		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()), WithNotificationBackpressure())
+		c := newBudgetConnection(t, p, g.handler, WithByteBudget(line.size()), WithNotificationBackpressureContext(context.Background(), 250*time.Millisecond))
 		waitDone(t, p.writeAll(line, 1, 2))
 		waitPaused(t, c)
 		if err := p.inW.Close(); err != nil {
 			t.Fatal(err)
 		}
 		waitDone(t, c.Done())
-		if !errors.Is(c.Cause(), errByteBudgetExceeded) {
+		if !errors.Is(c.Cause(), errNotificationByteStall) {
 			t.Fatalf("disconnect = %v", c.Cause())
 		}
 		g.open()
